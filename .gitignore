@@ -1,0 +1,10 @@
+# Raw instrument data never goes into git: it is large (EVE ~18 MB, Levitronix
+# ~158 MB, Raman ~238 MB per run) and it is loaded into MySQL, not versioned.
+*.csv
+*.xlsx
+*.spc
+
+# Python and macOS clutter
+__pycache__/
+.venv/
+.DS_Store
