@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}{{ run.name }} · Bioprocess DB{% endblock %}
+{% block content %}
+<h1>{{ run.name }}</h1>
+<p class="muted">{{ run.mode }} run by {{ run.operator or "unknown operator" }}</p>
+
+<table>
+  <tr><th>Cell line</th>
+      <td>{{ run.cell_line }}
+        {% if run.cellosaurus_id %}
+        (<a href="https://www.cellosaurus.org/{{ run.cellosaurus_id }}" target="_blank"
+            rel="noopener">{{ run.cellosaurus_id }} on Cellosaurus</a>)
+        {% endif %}</td></tr>
+  <tr><th>Species</th><td><em>{{ run.species or "" }}</em></td></tr>
+  <tr><th>Start (UTC)</th><td>{{ run.start_time or "" }}</td></tr>
+  <tr><th>End (UTC)</th><td>{{ run.end_time or "" }}</td></tr>
+</table>
+
+<h2>Instruments</h2>
+<table>
+  <tr><th>Instrument</th><th>Kind</th><th>Note</th></tr>
+  {% for i in instruments %}
+  <tr><td>{{ i.name }}</td><td>{{ i.kind }}</td><td>{{ i.note or "" }}</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}
