@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}Raman · {{ run.name }} · Bioprocess DB{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('run_page', run_id=run.id) }}">&larr; {{ run.name }}</a></p>
+<h1>Raman spectra</h1>
+<p class="muted">
+  One in-line spectrum per day, the one closest to the daily sample (07:00 UTC).
+  Colour goes from dark (early) to light (late) along the run. Raw intensities:
+  the rising background over the run is mostly fluorescence, not a chemical signal.
+</p>
+
+{% if days %}
+<form method="get">
+  <label>Probe
+    <select name="location" onchange="this.form.submit()">
+      {% for loc in ["reactor", "harvest"] %}
+      <option value="{{ loc }}" {% if loc == location %}selected{% endif %}>{{ loc }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <fieldset class="days">
+    <legend>Days</legend>
+    {% for d in days %}
+    <label><input type="checkbox" name="day" value="{{ loop.index0 }}"
+                  {% if loop.index0 in picked %}checked{% endif %}>
+      day {{ "%.1f" | format(d.day) }}</label>
+    {% endfor %}
+  </fieldset>
+  <button type="submit">Show</button>
+</form>
+
+{% if missing %}
+<p class="muted">{{ missing | length }} spectrum file(s) not found under the raw-data
+  folder (set RAMAN_RAW_DIR), e.g. {{ missing[0] }}.</p>
+{% endif %}
+
+<canvas id="raman" height="130"></canvas>
+<script src="{{ url_for('static', filename='chart.umd.min.js') }}"></script>
+<script>
+  // Sequential colour by day (viridis, cut at 0.85: the last yellow is
+  // nearly invisible on white). Anchors of matplotlib's viridis at 0, .25, .5, .75, 1.
+  const VIRIDIS = [[68, 1, 84], [59, 82, 139], [33, 145, 140], [94, 201, 98], [253, 231, 37]];
+  function viridis(t) {
+    const pos = Math.min(Math.max(t, 0), 1) * (VIRIDIS.length - 1);
+    const i = Math.min(Math.floor(pos), VIRIDIS.length - 2), f = pos - i;
+    const rgb = VIRIDIS[i].map((c, k) => Math.round(c + f * (VIRIDIS[i + 1][k] - c)));
+    return `rgb(${rgb.join(",")})`;
+  }
+  const spectra = {{ spectra | tojson }};
+  const lastDay = {{ days[-1].day | float | tojson }};
+  new Chart(document.getElementById("raman"), {
+    type: "scatter",
+    data: {datasets: spectra.map(s => ({
+      label: `day ${s.day}`,
+      data: s.points,
+      showLine: true,
+      pointRadius: 0,
+      borderWidth: 1,
+      borderColor: viridis(0.85 * s.day / lastDay),
+      backgroundColor: viridis(0.85 * s.day / lastDay),
+    }))},
+    options: {
+      animation: false,
+      plugins: {
+        title: {display: true, align: "start",
+                text: {{ ("Raman spectra, " ~ location ~ " probe, " ~ run.name) | tojson }}},
+        legend: {display: spectra.length > 1, align: "end"},
+      },
+      scales: {
+        x: {title: {display: true, text: "Raman shift [cm⁻¹]"}, grid: {display: false}},
+        y: {title: {display: true, text: "Intensity [counts]"}, grid: {color: "#eee"}},
+      },
+    },
+  });
+</script>
+{% else %}
+<p class="muted">No {{ location }} Raman spectra for this run.</p>
+{% endif %}
+{% endblock %}

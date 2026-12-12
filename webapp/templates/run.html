@@ -27,6 +27,11 @@
 <script src="{{ url_for('static', filename='chart.umd.min.js') }}"></script>
 <script src="{{ url_for('static', filename='charts.js') }}"></script>
 
+{% if raman_count %}
+<p><a href="{{ url_for('raman_page', run_id=run.id) }}">Raman spectra</a>
+  <span class="muted">({{ "{:,}".format(raman_count) }} spectra indexed)</span></p>
+{% endif %}
+
 <h2>Process view</h2>
 <nav class="tabs">
   {% for key, (title, _, _) in views.items() %}

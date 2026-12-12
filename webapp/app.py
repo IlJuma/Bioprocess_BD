@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["flask", "pymysql"]
+# dependencies = ["flask", "pymysql", "spc-io"]
 # ///
 """Bioprocess DB web app: browse cultivation runs stored in MySQL (bioprocess_db).
 
@@ -9,6 +9,8 @@ Pages:
     /run/<id>    one run: metadata, Cellosaurus link, instruments, a process
                  view (?view=<key>: stacked panels of related variables), chart
                  of one variable (?var=<variable id>), sample table
+    /run/<id>/raman   Raman spectra of one run, one per day overlaid
+                 (?location=reactor|harvest, ?day=<n> repeated)
 
 Reads only; it connects as bpdb_app, a user with the read-only role
 bpdb_reader (see roles.sql). Connection settings come from environment
@@ -16,13 +18,17 @@ variables so no password ends up in git:
     DB_HOST (default 127.0.0.1)  DB_PORT (3306)  DB_NAME (bioprocess_db)
     DB_USER (bpdb_app)           DB_PASSWORD (empty)
     FLASK_PORT (5000)
+    RAMAN_RAW_DIR (../app/data_example/Perfusion_run1): folder the
+                 raman_spectrum.file_path values are relative to
 
 Run:  DB_PASSWORD=... uv run webapp/app.py     then open http://127.0.0.1:5000
 """
 
 import os
+from pathlib import Path
 
 import pymysql
+import spc_io
 from flask import Flask, abort, render_template, request
 
 # ----------------------------------------------------------------------------
@@ -42,6 +48,16 @@ PORT = int(os.environ.get("FLASK_PORT", "5000"))
 # Variable plotted when the run page opens: cell growth is the first thing a
 # bioprocess engineer looks at.
 DEFAULT_VARIABLE = "viable_cell_density"
+
+# The DB stores only the path of each .spc file (relative to the raw-data
+# folder); the app reads the file itself. Only run 1 has Raman data.
+RAMAN_RAW_DIR = Path(os.environ.get(
+    "RAMAN_RAW_DIR",
+    Path(__file__).resolve().parents[2] / "app" / "data_example" / "Perfusion_run1"))
+# The daily spectrum shown is the one closest to the daily sample (07:00 UTC,
+# ~09:00 local), so it can be compared with that day's offline values.
+RAMAN_DAILY_HOUR_UTC = 7
+RAMAN_DEFAULT_LINES = 6     # days pre-selected: enough to see a trend, still readable
 
 # Process views: related variables shown as stacked panels sharing the time
 # axis (one y-axis per panel: the variables have different units).
@@ -223,6 +239,8 @@ def run_page(run_id: int):
     """, (run_id,))
     if not rows:
         abort(404)
+    raman_count = query("SELECT COUNT(*) AS n FROM raman_spectrum WHERE run_id = %s",
+                        (run_id,))[0]["n"]
     instruments = query("""
         SELECT i.name, i.kind, ri.note
         FROM run_instrument ri JOIN instrument i ON i.id = ri.instrument_id
@@ -240,9 +258,79 @@ def run_page(run_id: int):
 
     return render_template("run.html", run=rows[0], instruments=instruments,
                            views=PROCESS_VIEWS, view_key=view_key, panels=panels,
-                           duration_d=run_duration_days(rows[0]),
+                           duration_d=run_duration_days(rows[0]), raman_count=raman_count,
                            variables=variables, chosen=chosen, series=series,
                            samples=sample_table(run_id), columns=SAMPLE_TABLE_COLUMNS)
+
+
+def raman_daily_spectra(run_id: int, location: str) -> list[dict]:
+    """One spectrum per day for a run and location: the one closest to RAMAN_DAILY_HOUR_UTC.
+
+    ROW_NUMBER() is a window function: it numbers the rows inside each group
+    (here: each calendar day) in the given order, so rank 1 = closest to 07:00.
+    """
+    return query("""
+        WITH ranked AS (
+            SELECT rs.id, rs.acquired_at, rs.file_path,
+                   TIMESTAMPDIFF(SECOND, r.start_time, rs.acquired_at) / 86400 AS day,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY DATE(rs.acquired_at)
+                       ORDER BY ABS(TIMESTAMPDIFF(SECOND, rs.acquired_at,
+                                     DATE(rs.acquired_at) + INTERVAL %s HOUR))) AS rank_in_day
+            FROM raman_spectrum rs JOIN run r ON r.id = rs.run_id
+            WHERE rs.run_id = %s AND rs.location = %s
+        )
+        SELECT id, acquired_at, file_path, day FROM ranked
+        WHERE rank_in_day = 1 ORDER BY acquired_at
+    """, (RAMAN_DAILY_HOUR_UTC, run_id, location))
+
+
+def read_spectrum(file_path: str) -> list[dict] | None:
+    """Read one .spc file -> [{"x": Raman shift [cm-1], "y": intensity [counts]}, ...].
+
+    ~3300 points from 100 to 3425 cm-1. Returns None if the file is missing
+    (e.g. the raw data is not on this computer).
+    """
+    path = RAMAN_RAW_DIR / file_path
+    if not path.is_file():
+        return None
+    with open(path, "rb") as fh:
+        spectrum = spc_io.SPC.from_bytes_io(fh)[0]
+    return [{"x": round(float(x), 1), "y": round(float(y), 1)}
+            for x, y in zip(spectrum.xarray, spectrum.yarray)]
+
+
+def default_days(n_days: int) -> list[int]:
+    """Indices of RAMAN_DEFAULT_LINES days spread evenly over the run (first and last included)."""
+    if n_days <= RAMAN_DEFAULT_LINES:
+        return list(range(n_days))
+    step = (n_days - 1) / (RAMAN_DEFAULT_LINES - 1)
+    return sorted({round(i * step) for i in range(RAMAN_DEFAULT_LINES)})
+
+
+@app.route("/run/<int:run_id>/raman")
+def raman_page(run_id: int):
+    """Raman spectra of one run: one per day, the selected days overlaid."""
+    rows = query("SELECT id, name FROM run WHERE id = %s", (run_id,))
+    if not rows:
+        abort(404)
+    location = request.args.get("location", "reactor")
+    location = location if location in ("reactor", "harvest") else "reactor"
+    days = raman_daily_spectra(run_id, location)
+
+    picked = {int(d) for d in request.args.getlist("day") if d.isdigit()}
+    picked = {d for d in picked if d < len(days)} or set(default_days(len(days)))
+    spectra, missing = [], []
+    for index in sorted(picked):
+        points = read_spectrum(days[index]["file_path"])
+        if points is None:
+            missing.append(days[index]["file_path"])
+            continue
+        spectra.append({"day": round(float(days[index]["day"]), 1),
+                        "acquired_at": str(days[index]["acquired_at"]), "points": points})
+
+    return render_template("raman.html", run=rows[0], location=location, days=days,
+                           picked=picked, spectra=spectra, missing=missing)
 
 
 def main() -> None:
