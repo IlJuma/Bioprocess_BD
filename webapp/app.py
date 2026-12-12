@@ -6,8 +6,9 @@
 
 Pages:
     /            home: title, about, database statistics, run search
-    /run/<id>    one run: metadata, Cellosaurus link, instruments, chart of
-                 one variable (?var=<variable id>), sample table
+    /run/<id>    one run: metadata, Cellosaurus link, instruments, a process
+                 view (?view=<key>: stacked panels of related variables), chart
+                 of one variable (?var=<variable id>), sample table
 
 Reads only; it connects as bpdb_app, a user with the read-only role
 bpdb_reader (see roles.sql). Connection settings come from environment
@@ -41,6 +42,29 @@ PORT = int(os.environ.get("FLASK_PORT", "5000"))
 # Variable plotted when the run page opens: cell growth is the first thing a
 # bioprocess engineer looks at.
 DEFAULT_VARIABLE = "viable_cell_density"
+
+# Process views: related variables shown as stacked panels sharing the time
+# axis (one y-axis per panel: the variables have different units).
+# key -> (title, explanation, variable names). Variables a run lacks are skipped.
+PROCESS_VIEWS = {
+    "growth": ("Cell growth",
+               "Viable cell density, viability and cell size from the Nova.",
+               ["viable_cell_density", "viability", "cell_diameter"]),
+    "oxygen": ("Oxygen control",
+               "pO2 is held at its setpoint by a cascade: air at a fixed flow, "
+               "then pure O2 is added as the cells consume more oxygen.",
+               ["pO2", "o2_flow", "air_flow", "stirrer_speed"]),
+    "ph": ("pH control",
+           "CO2 dissolves as carbonic acid and pulls the pH down; lactate "
+           "from the cells acidifies the medium too.",
+           ["pH", "co2_flow", "lactate"]),
+    "biocap": ("Biocapacitance vs offline biomass",
+               "Living cells polarise in an AC field, so the online permittivity "
+               "follows the viable biovolume (cell number x cell size), here "
+               "compared with the offline Nova counts and the packed cell volume.",
+               ["biocapacitance", "viable_cell_density", "cell_diameter", "pcv"]),
+}
+DEFAULT_VIEW = "growth"
 
 # Columns of the sample table on the run page: (variable name, header).
 SAMPLE_TABLE_COLUMNS = [
@@ -149,6 +173,16 @@ def variable_series(run_id: int, variable_id: int) -> dict[str, list[dict]]:
     return series
 
 
+def view_panels(run_id: int, names: list[str], variables: list[dict]) -> list[dict]:
+    """One panel per variable of a process view: {variable, series}.
+
+    Variables this run never measured are skipped (e.g. no biocapacitance probe).
+    """
+    by_name = {v["name"]: v for v in variables}
+    return [{"variable": by_name[name], "series": variable_series(run_id, by_name[name]["id"])}
+            for name in names if name in by_name]
+
+
 def sample_table(run_id: int) -> list[dict]:
     """One row per sample, one column per variable in SAMPLE_TABLE_COLUMNS.
 
@@ -171,6 +205,13 @@ def sample_table(run_id: int) -> list[dict]:
     """, (run_id,))
 
 
+def run_duration_days(run: dict) -> float | None:
+    """Run length in days, used as the common x-axis end of the stacked panels."""
+    if run["start_time"] and run["end_time"]:
+        return round((run["end_time"] - run["start_time"]).total_seconds() / 86400, 2)
+    return None
+
+
 @app.route("/run/<int:run_id>")
 def run_page(run_id: int):
     """Result page for one run: metadata + Cellosaurus link, instruments,
@@ -189,12 +230,17 @@ def run_page(run_id: int):
     """, (run_id,))
 
     variables = run_variables(run_id)
+    view_key = request.args.get("view", DEFAULT_VIEW)
+    view_key = view_key if view_key in PROCESS_VIEWS else DEFAULT_VIEW
+    panels = view_panels(run_id, PROCESS_VIEWS[view_key][2], variables)
     chosen = next((v for v in variables if str(v["id"]) == request.args.get("var")), None)
     chosen = chosen or next((v for v in variables if v["name"] == DEFAULT_VARIABLE), None)
     chosen = chosen or (variables[0] if variables else None)
     series = variable_series(run_id, chosen["id"]) if chosen else {}
 
     return render_template("run.html", run=rows[0], instruments=instruments,
+                           views=PROCESS_VIEWS, view_key=view_key, panels=panels,
+                           duration_d=run_duration_days(rows[0]),
                            variables=variables, chosen=chosen, series=series,
                            samples=sample_table(run_id), columns=SAMPLE_TABLE_COLUMNS)
 

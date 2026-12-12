@@ -24,9 +24,41 @@
   {% endfor %}
 </table>
 
-<h2>Time course</h2>
+<script src="{{ url_for('static', filename='chart.umd.min.js') }}"></script>
+<script src="{{ url_for('static', filename='charts.js') }}"></script>
+
+<h2>Process view</h2>
+<nav class="tabs">
+  {% for key, (title, _, _) in views.items() %}
+  <a href="{{ url_for('run_page', run_id=run.id, view=key, var=chosen.id if chosen) }}#views"
+     {% if key == view_key %}class="active"{% endif %}>{{ title }}</a>
+  {% endfor %}
+</nav>
+<p class="muted" id="views">{{ views[view_key][1] }}</p>
+{% if panels %}
+  {% for panel in panels %}
+  <canvas id="panel{{ loop.index }}" height="{{ 75 if not loop.last else 90 }}"></canvas>
+  {% endfor %}
+  <script>
+    const panels = {{ panels | tojson }};
+    panels.forEach((panel, i) => {
+      const v = panel.variable;
+      timeChart(document.getElementById(`panel${i + 1}`), panel.series, {
+        title: `${v.name} (${v.instrument})`,
+        yLabel: `[${v.unit}]`,
+        xLabel: i === panels.length - 1 ? "Time since inoculation [d]" : "",
+        xMax: {{ duration_d | tojson }},
+      });
+    });
+  </script>
+{% else %}
+  <p class="muted">This run has none of these variables.</p>
+{% endif %}
+
+<h2>Single variable</h2>
 {% if chosen %}
 <form method="get">
+  <input type="hidden" name="view" value="{{ view_key }}">
   <label>Variable
     <select name="var" onchange="this.form.submit()">
       {% for v in variables %}
@@ -38,40 +70,12 @@
   <noscript><button type="submit">Show</button></noscript>
 </form>
 <canvas id="chart" height="110"></canvas>
-<script src="{{ url_for('static', filename='chart.umd.min.js') }}"></script>
 <script>
-  // Fixed colour per entity (never by rank); harvest also dashed so the two
-  // series differ without colour too.
-  const STYLE = {
-    reactor: {color: "#2a78d6", dash: []},
-    online:  {color: "#2a78d6", dash: []},
-    harvest: {color: "#e34948", dash: [6, 4]},
-  };
-  const series = {{ series | tojson }};
-  const datasets = Object.entries(series).map(([location, points]) => ({
-    label: location,
-    data: points,
-    showLine: true,
-    borderColor: STYLE[location].color,
-    backgroundColor: STYLE[location].color,
-    borderDash: STYLE[location].dash,
-    borderWidth: 1.5,
-    pointRadius: points.length < 20 ? 3 : 0,   // markers only for sparse series
-  }));
-  new Chart(document.getElementById("chart"), {
-    type: "scatter",
-    data: {datasets},
-    options: {
-      plugins: {
-        title: {display: true, text: {{ (chosen.name ~ " during " ~ run.name) | tojson }}},
-        legend: {display: datasets.length > 1},
-      },
-      scales: {
-        x: {title: {display: true, text: "Time since inoculation [d]"}, grid: {display: false}},
-        y: {title: {display: true, text: {{ (chosen.name ~ " [" ~ chosen.unit ~ "]") | tojson }}},
-            grid: {color: "#eee"}},
-      },
-    },
+  timeChart(document.getElementById("chart"), {{ series | tojson }}, {
+    title: {{ (chosen.name ~ " during " ~ run.name) | tojson }},
+    yLabel: {{ (chosen.name ~ " [" ~ chosen.unit ~ "]") | tojson }},
+    xLabel: "Time since inoculation [d]",
+    xMax: {{ duration_d | tojson }},
   });
 </script>
 {% else %}
