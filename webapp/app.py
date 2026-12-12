@@ -9,10 +9,11 @@ Pages:
     /run/<id>    one run: metadata, Cellosaurus link, instruments, chart of
                  one variable (?var=<variable id>), sample table
 
-Reads only; it never writes to the database. Connection settings come from
-environment variables so no password ends up in git:
+Reads only; it connects as bpdb_app, a user with the read-only role
+bpdb_reader (see roles.sql). Connection settings come from environment
+variables so no password ends up in git:
     DB_HOST (default 127.0.0.1)  DB_PORT (3306)  DB_NAME (bioprocess_db)
-    DB_USER (root)               DB_PASSWORD (empty)
+    DB_USER (bpdb_app)           DB_PASSWORD (empty)
     FLASK_PORT (5000)
 
 Run:  DB_PASSWORD=... uv run webapp/app.py     then open http://127.0.0.1:5000
@@ -30,7 +31,7 @@ DB_CONFIG = {
     "host": os.environ.get("DB_HOST", "127.0.0.1"),
     "port": int(os.environ.get("DB_PORT", "3306")),   # MySQL default port
     "database": os.environ.get("DB_NAME", "bioprocess_db"),
-    "user": os.environ.get("DB_USER", "root"),
+    "user": os.environ.get("DB_USER", "bpdb_app"),     # read-only, see roles.sql
     "password": os.environ.get("DB_PASSWORD", ""),
 }
 # Flask default port. On macOS the AirPlay Receiver can hold 5000: then start
