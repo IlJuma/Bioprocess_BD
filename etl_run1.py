@@ -19,9 +19,9 @@ Inputs (--raw-dir):
     Raman/{Bioreactor,Harvest}/  ~15k .spc spectra; only file names are read
 
 Output (next to this script):
-    DB.sql   cell_line 1, instrument 6, variable 19, run 1, sample ~100,
-             sample_measurement ~740, online_measurement ~3k rows
-             (hourly means of 7 variables over the ~490 h of the run),
+    DB.sql   cell_line 1, instrument 7, variable 23, run 1, sample ~100,
+             sample_measurement ~740, online_measurement ~5k rows
+             (hourly means of 11 variables over the ~490 h of the run),
              run_instrument 7, raman_spectrum ~15k rows.
 
 Run:  uv run etl_run1.py [--raw-dir PATH]   (uv reads the dependency block above)
@@ -109,6 +109,17 @@ ONLINE_VARIABLES = {
     "temperature":      ("°C",     "EVE",        "Temp, °C"),
     "stirrer_speed":    ("rpm",    "EVE",        "Stirrer, 1/min"),
     "vessel_weight":    ("g",      "EVE",        "Weight Vessel, g"),
+    # Gassing. pO2 is controlled by a cascade: air at a fixed 30 mL/min, then
+    # pure O2 added as the cells consume more. CO2 is the acid that pulls pH down.
+    # (N2 flow is ~0 for the whole run and the exit-gas analyser reads 0: skipped.)
+    # \u2082 is the subscript 2 that EVE writes in its headers (O₂, CO₂).
+    "air_flow":         ("mL/min", "EVE",        "Air Flow, ml/min"),
+    "o2_flow":          ("mL/min", "EVE",        "O\u2082 Flow, ml/min"),
+    "co2_flow":         ("mL/min", "EVE",        "CO\u2082 Flow, ml/min"),
+    # Biocapacitance: living cells with intact membranes polarise in an AC field,
+    # so the permittivity rises with the viable biovolume. "BioCap" is the
+    # background-corrected value (raw "Permittivity" minus the medium).
+    "biocapacitance":   ("pF/cm",  "EVE",        "BioCap 2.BioCap, pF/cm"),
     "hptff_flow":       ("mL/min", "Levitronix", "Flow RS485"),
     "hptff_pump_speed": ("rpm",    "Levitronix", "Speed"),
 }
