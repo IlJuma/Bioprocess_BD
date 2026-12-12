@@ -16,11 +16,13 @@ Inputs (--raw-dir):
                                  "perfRun1_Harvest" 25 rows (harvest)
     EVE_csv.csv                  ~31k rows (1/min) x ~100 columns, reactor control
     Levitronix/*.csv             7 files, ~450k rows (1 every 5 s), HPTFF pump
+    Raman/{Bioreactor,Harvest}/  ~15k .spc spectra; only file names are read
 
 Output (next to this script):
     DB.sql   cell_line 1, instrument 6, variable 19, run 1, sample ~100,
              sample_measurement ~740, online_measurement ~3k rows
-             (hourly means of 7 variables over the ~490 h of the run).
+             (hourly means of 7 variables over the ~490 h of the run),
+             run_instrument 7, raman_spectrum ~15k rows.
 
 Run:  uv run etl_run1.py [--raw-dir PATH]   (uv reads the dependency block above)
 """
@@ -44,7 +46,8 @@ OUT_SQL = HERE / "DB.sql"
 CELL_LINE = {"id": 1, "name": "CHO-K1", "cellosaurus_id": "CVCL_0214",
              "species": "Cricetulus griseus"}
 
-RUN = {"id": 1, "name": "Example_Run", "cell_line_id": 1, "mode": "perfusion"}
+RUN = {"id": 1, "name": "Example_Run", "cell_line_id": 1, "operator": "Giovanni",
+       "mode": "perfusion"}
 
 # Nova, HPLC and Levitronix log Swiss local time. In April that is CEST = UTC+2:
 # EVE writes both clocks and they differ by exactly 2 h (13:58 UTC = 15:58 local).
@@ -78,7 +81,11 @@ INSTRUMENTS = {
     "HPLC": "offline",
     "Osmometer": "offline",
     "PCV": "offline",         # packed cell volume tube, read by hand
+    "Raman": "online",        # in-line probes in reactor and harvest line
 }
+
+# Raman sub-folder -> sample location
+RAMAN_FOLDERS = {"Bioreactor": "reactor", "Harvest": "harvest"}
 
 # variable name -> (unit, instrument, raw column). Nova FLEX2 units:
 # metabolites g/L, amino acids and NH4+ mmol/L, cell density 1e6 cells/mL.
@@ -202,6 +209,23 @@ def load_levitronix(raw_dir: Path) -> pd.DataFrame:
 # ----------------------------------------------------------------------------
 # Transform
 # ----------------------------------------------------------------------------
+def load_raman_index(raw_dir: Path) -> pd.DataFrame:
+    """List the Raman .spc files -> acquired_at (UTC), location, file_path (relative to raw_dir).
+
+    The time comes from the file name (..._20250412-160827.spc), not from the
+    file header: the header date is the export date, not the acquisition.
+    Assumption (not verified): the Raman PC clock is local time, like the
+    other lab PCs.
+    """
+    rows = []
+    for folder, location in RAMAN_FOLDERS.items():
+        for path in sorted((raw_dir / "Raman" / folder).glob("*.spc")):
+            stamp = path.stem.rsplit("_", 1)[-1]           # '20250412-160827'
+            local = pd.to_datetime(stamp, format="%Y%m%d-%H%M%S")
+            rows.append((local - LOCAL_TO_UTC, location, path.relative_to(raw_dir).as_posix()))
+    return pd.DataFrame(rows, columns=["acquired_at", "location", "file_path"])
+
+
 def run_window(eve: pd.DataFrame) -> tuple[pd.Timestamp, pd.Timestamp]:
     """Run start = inoculation (first non-empty EVE inoculation clock), end = last EVE row."""
     inoculated = eve["since_inoculation_s"].dropna()
@@ -327,14 +351,24 @@ def main() -> None:
     start, end = run_window(eve)
     online = build_online(eve, load_levitronix(raw_dir), variables, start, end)
 
+    raman = load_raman_index(raw_dir)
+    raman.insert(0, "id", range(1, len(raman) + 1))
+    raman.insert(1, "run_id", RUN["id"])
+
+    # Run 1 used every instrument in the catalogue.
+    run_instrument = pd.DataFrame({"run_id": RUN["id"], "instrument_id": instruments["id"],
+                                   "note": None})
+
     tables = {                         # parents before children (foreign keys)
         "cell_line": pd.DataFrame([CELL_LINE]),
         "instrument": instruments,
         "variable": variables,
         "run": pd.DataFrame([{**RUN, "start_time": start, "end_time": end}]),
+        "run_instrument": run_instrument,
         "sample": samples,
         "sample_measurement": sample_values,
         "online_measurement": online,
+        "raman_spectrum": raman,
     }
     write_sql(tables)
     for table, df in tables.items():
