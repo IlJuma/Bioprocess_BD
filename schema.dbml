@@ -1,0 +1,88 @@
+// Bioprocess database — ER diagram (mirrors schema.sql)
+// Paste into https://dbdiagram.io to render.
+
+Project bioprocess_db {
+  database_type: 'MySQL'
+}
+
+Table cell_line {
+  id int [pk, increment]
+  name varchar(100) [unique, not null, note: 'e.g. CHO-K1']
+  cellosaurus_id varchar(20) [unique, note: 'e.g. CVCL_0214']
+  species varchar(100)
+}
+
+Table instrument {
+  id int [pk, increment]
+  name varchar(50) [unique, not null, note: 'EVE, Nova, HPLC, ...']
+  kind enum_kind [not null]
+}
+
+Enum enum_kind {
+  online
+  offline
+}
+
+Table variable {
+  id int [pk, increment]
+  name varchar(100) [not null, note: 'e.g. glucose']
+  unit varchar(30) [note: 'e.g. g/L']
+  instrument_id int [not null, ref: > instrument.id]
+
+  Indexes {
+    (name, instrument_id) [unique]
+  }
+}
+
+Enum enum_mode {
+  batch
+  "fed-batch"
+  perfusion
+}
+
+Table run {
+  id int [pk, increment]
+  name varchar(100) [unique, not null, note: 'e.g. 20250325_Run36']
+  cell_line_id int [not null, ref: > cell_line.id]
+  mode enum_mode [not null]
+  start_time datetime
+  end_time datetime
+}
+
+Enum enum_location {
+  reactor
+  harvest
+}
+
+Table sample {
+  id int [pk, increment]
+  run_id int [not null, ref: > run.id]
+  label varchar(100) [not null]
+  taken_at datetime [not null]
+  location enum_location [not null]
+
+  Indexes {
+    (run_id, label) [unique]
+  }
+}
+
+Table sample_measurement {
+  sample_id int [not null, ref: > sample.id]
+  variable_id int [not null, ref: > variable.id]
+  value double [not null]
+
+  Indexes {
+    (sample_id, variable_id) [pk]
+  }
+}
+
+Table online_measurement {
+  run_id int [not null, ref: > run.id]
+  variable_id int [not null, ref: > variable.id]
+  time datetime [not null]
+  value double [not null]
+
+  Indexes {
+    (run_id, variable_id, time) [pk]
+  }
+}
