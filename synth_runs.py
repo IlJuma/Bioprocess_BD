@@ -20,7 +20,7 @@ Output: synthetic_runs.sql, loaded AFTER DB.sql. It looks up variable and
 instrument ids by name and offsets every new id by MAX(id), so it does not
 depend on how many real rows exist. Expected size for 30 runs:
     cell_line +4, run +30, run_instrument ~160, sample ~800,
-    sample_measurement ~9k, online_measurement ~70k rows.
+    sample_measurement ~9k, online_measurement ~110k rows.
 
 Run:  uv run synth_runs.py
 """
@@ -70,13 +70,24 @@ FEED_GLUCOSE = 6.0 # g/L; fed-batch bolus tops glucose up to this value
 
 # Measurement noise as coefficient of variation (multiplicative). Cell counts
 # ~8 % (image-based counters are typically 5-10 %), chemistry/HPLC 3-4 %.
+# Online signals vs biovolume BV [% v/v] = PCV computed from X and diameter.
+# Linear fits on run 1 (55 reactor samples vs the hourly mean of the same hour):
+BIOCAP_PER_BV = 3.98     # pF/cm per % BV, intercept 0.93; r = 0.992
+BIOCAP_OFFSET = 0.93
+O2_PER_BV = 2.53         # mL/min per % BV; r = 0.76 (O2 demand ~ cells)
+CO2_BASE = 6.56          # mL/min; CO2 vs BV is weak in run 1 (r = 0.36), so
+CO2_PER_BV = 0.25        #   it is mostly baseline + noise, as measured
+AIR_FLOW = 30.0          # mL/min; run 1: fixed 30 for the whole run
+STIRRER_RPM = 270.0      # rpm; run 1: fixed at 270 (the cascade acts on O2, not on stirring)
+
 NOISE_CV = {"cells": 0.08, "chem": 0.04, "hplc": 0.03, "osmo": 0.01}
 MISSING_FRACTION = 0.04   # share of sample values dropped, like failed Nova reads
 
 SAMPLE_HOUR_UTC = 7       # daily sample ~09:00 local (CEST), as in run 1
 EXTRA_SAMPLE_P = 0.3      # chance of a second (afternoon) sample on a given day
 
-EVE_VARIABLES = ["pH", "pO2", "temperature", "stirrer_speed", "vessel_weight"]
+EVE_VARIABLES = ["pH", "pO2", "temperature", "stirrer_speed", "vessel_weight",
+                 "air_flow", "o2_flow", "co2_flow", "biocapacitance"]
 LEVITRONIX_VARIABLES = ["hptff_flow", "hptff_pump_speed"]
 SAMPLE_VARIABLES = ["glucose", "lactate", "glutamine", "glutamate", "ammonium",
                     "viable_cell_density", "total_cell_density", "viability",
@@ -215,13 +226,24 @@ def sample_times(start: pd.Timestamp, p: RunParams, rng: np.random.Generator) ->
     return [t for t in times if t < end]
 
 
+def cell_diameter(t, p: RunParams):
+    """Mean live-cell diameter [um] at time t [d]: cells grow ~2 um over a run (run 1: 18.3 -> 22.5)."""
+    return p.diameter0 + 2.0 * t / p.duration_d
+
+
+def biovolume(x, diameter):
+    """Viable biovolume [% v/v] = cell number x volume of a sphere (diameter in cm -> mL).
+
+    Check against run 1: 35e6 cells/mL at 21 um -> 17 %, measured PCV 16.4 %.
+    """
+    return 100 * x * 1e6 * (np.pi / 6) * (diameter * 1e-4) ** 3
+
+
 def measure_sample(state: pd.Series, p: RunParams, rng: np.random.Generator) -> dict[str, float]:
     """Offline values of one reactor sample, as the Nova/HPLC/osmometer/PCV would report them."""
     viability = 100 * state.x / (state.x + state.xd)
-    diameter = p.diameter0 + 2.0 * state.t / p.duration_d        # cells grow ~2 um over a run
-    # PCV = cell number x volume of a sphere (diameter in cm -> volume in mL).
-    # Check against run 1: 35e6 cells/mL at 21 um -> 17 %, measured 16.4 %.
-    pcv = 100 * state.x * 1e6 * (np.pi / 6) * (diameter * 1e-4) ** 3
+    diameter = cell_diameter(state.t, p)
+    pcv = biovolume(state.x, diameter)
     values = {
         "glucose": noisy(state.g, NOISE_CV["chem"], rng),
         "lactate": noisy(state.lac, NOISE_CV["chem"], rng),
@@ -242,17 +264,23 @@ def measure_sample(state: pd.Series, p: RunParams, rng: np.random.Generator) -> 
 def online_signals(sim: pd.DataFrame, p: RunParams, rng: np.random.Generator) -> pd.DataFrame:
     """Hourly means of the online variables (same layout as run 1's online_measurement)."""
     n = len(sim)
+    bv = biovolume(sim.x, cell_diameter(sim.t, p))
     signals = {
         # Lactate acidifies; base addition keeps pH in a band. Run 1: 6.89-7.24.
         "pH": np.clip(7.10 - 0.08 * sim.lac + rng.normal(0, 0.01, n), 6.85, 7.25),
         # DO controller holds the setpoint; dips grow with oxygen demand (X).
         "pO2": np.clip(p.po2_setpoint - 0.05 * sim.x * rng.random(n) + rng.normal(0, 1.5, n), 0, 120),
         "temperature": 36.5 + rng.normal(0, 0.05, n),
-        # Stirrer cascade: more cells, more oxygen demand, faster stirring. Run 1: up to 270 rpm.
-        "stirrer_speed": np.clip(120 + 4 * sim.x, 120, 300) + rng.normal(0, 2, n),
+        "stirrer_speed": STIRRER_RPM + rng.normal(0, 0.5, n),
         # Tared balance (as in run 1): level-controlled ~0; fed-batch gains ~30 g per bolus.
         "vessel_weight": (30.0 * np.floor(np.maximum(sim.t - FEED_START_D, -1) + 1)
                           if p.mode == "fed-batch" else 0.0) + rng.normal(0, 15, n),
+        # pO2 cascade: fixed air, then pure O2 added as the oxygen demand grows.
+        "air_flow": AIR_FLOW + rng.normal(0, 0.1, n),
+        "o2_flow": np.clip(O2_PER_BV * bv * rng.lognormal(0, 0.25, n), 0, 200),
+        "co2_flow": np.clip(CO2_BASE + CO2_PER_BV * bv + rng.normal(0, 1.5, n), 0, 60),
+        # Biocapacitance tracks the viable biovolume (the fit with r = 0.992).
+        "biocapacitance": BIOCAP_OFFSET + BIOCAP_PER_BV * bv + rng.normal(0, 0.5, n),
     }
     if p.mode == "perfusion":
         on = (sim.t >= 2).to_numpy()                    # HPTFF starts with perfusion
