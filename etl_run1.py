@@ -14,10 +14,13 @@ Inputs (--raw-dir):
                                  analytes, cell counts, osmolality, PCV)
     HPLC_titer.xlsx              titer [g/L]: "perfRun1_BR" 72 rows (reactor),
                                  "perfRun1_Harvest" 25 rows (harvest)
+    EVE_csv.csv                  ~31k rows (1/min) x ~100 columns, reactor control
+    Levitronix/*.csv             7 files, ~450k rows (1 every 5 s), HPTFF pump
 
 Output (next to this script):
     DB.sql   cell_line 1, instrument 6, variable 19, run 1, sample ~100,
-             sample_measurement ~740 rows.
+             sample_measurement ~740, online_measurement ~3k rows
+             (hourly means of 7 variables over the ~490 h of the run).
 
 Run:  uv run etl_run1.py [--raw-dir PATH]   (uv reads the dependency block above)
 """
@@ -57,6 +60,11 @@ MATCH_TOLERANCE_MIN = 7
 # 23:45: the Nova instrument clock says so and it sits between the 16/4 14:42
 # and 17/4 09:04 samples. The hand-written sheets say 17/4.
 HPLC_DATE_FIXES = {"2025-04-17 23:45": "2025-04-16 23:45"}
+
+# Online data are averaged per hour, labelled by the start of the hour. Offline
+# samples are 1-3/day, so 1 h is >= 10x finer than the offline grid: enough for
+# trend plots, while DB.sql stays small (raw EVE alone is ~3M values).
+RESAMPLE = "1h"
 
 # Rows per INSERT statement: far below MySQL's default max_allowed_packet
 # (64 MB) and short enough to keep DB.sql readable.
@@ -159,9 +167,63 @@ def load_hplc(raw_dir: Path) -> pd.DataFrame:
     return pd.concat(frames, ignore_index=True)
 
 
+def load_eve(raw_dir: Path) -> pd.DataFrame:
+    """Read the EVE export: index = UTC time (1/min), columns = the EVE variables + inoculation clock."""
+    columns = {raw: name for name, (_, inst, raw) in ONLINE_VARIABLES.items() if inst == "EVE"}
+    # Line 1 is the EVE version ("1.142.64;en-US"), line 2 the header.
+    df = pd.read_csv(raw_dir / "EVE_csv.csv", sep=";", skiprows=1,
+                     usecols=["Date Time UTC", "Batch Time (since inoc.), sec", *columns])
+    df.index = pd.to_datetime(df.pop("Date Time UTC"), format="%m/%d/%Y %I:%M:%S %p")
+    return df.rename(columns=columns | {"Batch Time (since inoc.), sec": "since_inoculation_s"})
+
+
+def read_levitronix_file(path: Path) -> pd.DataFrame:
+    """Read one Levitronix log: ~20 metadata lines, header, repeated header, units, data, checksum footer."""
+    lines = path.read_text(encoding="utf-8-sig").splitlines()
+    header = next(i for i, line in enumerate(lines) if line.startswith("Sample;Date;"))
+    columns = {raw: name for name, (_, inst, raw) in ONLINE_VARIABLES.items() if inst == "Levitronix"}
+    df = pd.read_csv(path, sep=";", encoding="utf-8-sig", na_values="--",
+                     skiprows=list(range(header)) + [header + 1, header + 2],
+                     usecols=["Date", "Time", *columns])
+    df = df.dropna(subset=["Date", "Time"])        # the "Logfile Checksum" footer line
+    local = pd.to_datetime(df.pop("Date") + " " + df.pop("Time"), format="%d.%m.%Y %H:%M:%S")
+    df.index = local - LOCAL_TO_UTC
+    return df.rename(columns=columns)
+
+
+def load_levitronix(raw_dir: Path) -> pd.DataFrame:
+    """Concatenate all Levitronix logs into one time series, index = UTC time."""
+    files = sorted((raw_dir / "Levitronix").glob("*.csv"))
+    df = pd.concat([read_levitronix_file(f) for f in files]).sort_index()
+    # Consecutive logs overlap by one row (last row of a file = first of the next).
+    return df[~df.index.duplicated(keep="first")]
+
+
 # ----------------------------------------------------------------------------
 # Transform
 # ----------------------------------------------------------------------------
+def run_window(eve: pd.DataFrame) -> tuple[pd.Timestamp, pd.Timestamp]:
+    """Run start = inoculation (first non-empty EVE inoculation clock), end = last EVE row."""
+    inoculated = eve["since_inoculation_s"].dropna()
+    start = inoculated.index[0] - pd.Timedelta(seconds=inoculated.iloc[0])
+    return start.round("min"), eve.index[-1]
+
+
+def build_online(eve: pd.DataFrame, levitronix: pd.DataFrame, variables: pd.DataFrame,
+                 start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
+    """Hourly means of every online variable inside the run window, in long layout.
+
+    Wide (one column per variable) -> long (one row per run, variable, time):
+    that is the shape of `online_measurement`.
+    """
+    wide = pd.concat([eve.drop(columns="since_inoculation_s"), levitronix]).sort_index()
+    wide = wide.loc[start:end].resample(RESAMPLE).mean()
+    long = wide.reset_index(names="time").melt(id_vars="time", var_name="name", value_name="value")
+    long = long.dropna(subset=["value"])
+    long["variable_id"] = long["name"].map(dict(zip(variables["name"], variables["id"])))
+    long["run_id"] = RUN["id"]
+    return long[["run_id", "variable_id", "time", "value"]].reset_index(drop=True)
+
 def match_reactor_sample(taken_at: pd.Timestamp, nova: pd.DataFrame) -> int | None:
     """Return the id of the Nova sample closest in time to an HPLC row, or None.
 
@@ -261,14 +323,18 @@ def main() -> None:
     nova = load_nova_samples(raw_dir)
     hplc = load_hplc(raw_dir)
     samples, sample_values = build_samples(nova, hplc, variables)
+    eve = load_eve(raw_dir)
+    start, end = run_window(eve)
+    online = build_online(eve, load_levitronix(raw_dir), variables, start, end)
 
     tables = {                         # parents before children (foreign keys)
         "cell_line": pd.DataFrame([CELL_LINE]),
         "instrument": instruments,
         "variable": variables,
-        "run": pd.DataFrame([{**RUN, "start_time": None, "end_time": None}]),
+        "run": pd.DataFrame([{**RUN, "start_time": start, "end_time": end}]),
         "sample": samples,
         "sample_measurement": sample_values,
+        "online_measurement": online,
     }
     write_sql(tables)
     for table, df in tables.items():
