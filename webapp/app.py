@@ -50,9 +50,10 @@ PORT = int(os.environ.get("FLASK_PORT", "5000"))
 RUN_MODES = ["batch", "fed-batch", "perfusion"]
 RUN_DATE_FIELDS = {"start": "r.start_time", "end": "r.end_time"}   # whitelist
 
-# Variable plotted when the run page opens: cell growth is the first thing a
-# bioprocess engineer looks at.
-DEFAULT_VARIABLE = "viable_cell_density"
+# Variable of the single-variable chart when the run page opens. Glucose is
+# in none of the PROCESS_VIEWS, so the page never draws the same curve twice
+# (viable cell density is already the first panel of the default view).
+DEFAULT_VARIABLE = "glucose"
 
 # The DB stores only the path of each .spc file (relative to the raw-data
 # folder); the app reads the file itself. Only run 1 has Raman data.
