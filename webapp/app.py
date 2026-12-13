@@ -25,6 +25,7 @@ Run:  DB_PASSWORD=... uv run webapp/app.py     then open http://127.0.0.1:5000
 """
 
 import os
+from datetime import date
 from pathlib import Path
 
 import pymysql
@@ -44,6 +45,10 @@ DB_CONFIG = {
 # Flask default port. On macOS the AirPlay Receiver can hold 5000: then start
 # with FLASK_PORT=5001 (or switch AirPlay Receiver off in System Settings).
 PORT = int(os.environ.get("FLASK_PORT", "5000"))
+
+# Run search filters. The values mirror the ENUM of run.mode in schema.sql.
+RUN_MODES = ["batch", "fed-batch", "perfusion"]
+RUN_DATE_FIELDS = {"start": "r.start_time", "end": "r.end_time"}   # whitelist
 
 # Variable plotted when the run page opens: cell growth is the first thing a
 # bioprocess engineer looks at.
@@ -125,17 +130,46 @@ def database_stats() -> dict:
     """)[0]
 
 
-def search_runs(text: str) -> list[dict]:
-    """Runs whose name, operator, mode or cell line contains `text` (all runs if empty)."""
-    pattern = f"%{text}%"
-    return query("""
+def search_runs(operator: str, modes: list[str], date_field: str,
+                date_from: str, date_to: str) -> list[dict]:
+    """Runs filtered by operator name, mode(s) and a date range on start or end.
+
+    The WHERE clause is assembled from the filters actually set. Values always
+    go in as %s parameters; the only piece pasted into the SQL is the date
+    column, and that comes from a fixed whitelist (RUN_DATE_FIELDS), never
+    from the user's text.
+    """
+    conditions, params = [], []
+    if operator:
+        conditions.append("r.operator LIKE %s")
+        params.append(f"%{operator}%")
+    if modes:
+        conditions.append("r.mode IN (" + ", ".join(["%s"] * len(modes)) + ")")
+        params.extend(modes)
+    column = RUN_DATE_FIELDS[date_field]
+    if date_from:
+        conditions.append(f"DATE({column}) >= %s")
+        params.append(date_from)
+    if date_to:
+        conditions.append(f"DATE({column}) <= %s")
+        params.append(date_to)
+    where = "WHERE " + " AND ".join(conditions) if conditions else ""
+    return query(f"""
         SELECT r.id, r.name, r.operator, r.mode, r.start_time, r.end_time,
                c.name AS cell_line
         FROM run r
         JOIN cell_line c ON c.id = r.cell_line_id
-        WHERE r.name LIKE %s OR r.operator LIKE %s OR r.mode LIKE %s OR c.name LIKE %s
+        {where}
         ORDER BY r.start_time
-    """, (pattern, pattern, pattern, pattern))
+    """, tuple(params))
+
+
+def valid_date(text: str) -> str:
+    """Return text if it is an ISO date (yyyy-mm-dd, what <input type=date> sends), else ''."""
+    try:
+        return date.fromisoformat(text).isoformat()
+    except ValueError:
+        return ""
 
 
 # ----------------------------------------------------------------------------
@@ -143,10 +177,19 @@ def search_runs(text: str) -> list[dict]:
 # ----------------------------------------------------------------------------
 @app.route("/")
 def home():
-    """Home page: about text, statistics and the run search (?q=...)."""
-    text = request.args.get("q", "").strip()
-    return render_template("index.html", stats=database_stats(),
-                           runs=search_runs(text), q=text)
+    """Home page: about, statistics, run search by operator (?q=) with side
+    filters: mode (?mode= repeated), date range (?from=, ?to=) on start or end (?date=)."""
+    filters = {
+        "q": request.args.get("q", "").strip(),
+        "modes": [m for m in request.args.getlist("mode") if m in RUN_MODES],
+        "date": request.args.get("date") if request.args.get("date") in RUN_DATE_FIELDS else "start",
+        "from": valid_date(request.args.get("from", "")),
+        "to": valid_date(request.args.get("to", "")),
+    }
+    runs = search_runs(filters["q"], filters["modes"], filters["date"],
+                       filters["from"], filters["to"])
+    return render_template("index.html", stats=database_stats(), runs=runs,
+                           filters=filters, run_modes=RUN_MODES)
 
 
 def run_variables(run_id: int) -> list[dict]:

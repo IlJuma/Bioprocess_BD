@@ -25,27 +25,49 @@
 </div>
 
 <h2>Search runs</h2>
-<form method="get" action="{{ url_for('home') }}">
-  <input type="search" name="q" value="{{ q }}"
-         placeholder="run name, operator, mode or cell line (e.g. perfusion, CHO)">
-  <button type="submit">Search</button>
-</form>
+<form method="get" action="{{ url_for('home') }}" class="search">
+  <aside class="filters">
+    <fieldset>
+      <legend>Mode</legend>
+      {% for mode in run_modes %}
+      <label><input type="checkbox" name="mode" value="{{ mode }}"
+                    {% if mode in filters.modes %}checked{% endif %}> {{ mode }}</label>
+      {% endfor %}
+    </fieldset>
+    <fieldset>
+      <legend>Date</legend>
+      <label><input type="radio" name="date" value="start"
+                    {% if filters.date == "start" %}checked{% endif %}> start</label>
+      <label><input type="radio" name="date" value="end"
+                    {% if filters.date == "end" %}checked{% endif %}> end</label>
+      <label>from <input type="date" name="from" value="{{ filters.from }}"></label>
+      <label>to <input type="date" name="to" value="{{ filters.to }}"></label>
+    </fieldset>
+    <button type="submit">Apply</button>
+    <a href="{{ url_for('home') }}">Reset</a>
+  </aside>
 
-{% if runs %}
-<table>
-  <tr><th>Run</th><th>Cell line</th><th>Mode</th><th>Operator</th><th>Start (UTC)</th><th>End (UTC)</th></tr>
-  {% for run in runs %}
-  <tr>
-    <td><a href="{{ url_for('run_page', run_id=run.id) }}">{{ run.name }}</a></td>
-    <td>{{ run.cell_line }}</td>
-    <td>{{ run.mode }}</td>
-    <td>{{ run.operator or "" }}</td>
-    <td>{{ run.start_time or "" }}</td>
-    <td>{{ run.end_time or "" }}</td>
-  </tr>
-  {% endfor %}
-</table>
-{% else %}
-<p class="muted">No run matches "{{ q }}".</p>
-{% endif %}
+  <section class="results">
+    <input type="search" name="q" value="{{ filters.q }}" placeholder="operator name (e.g. Anna)">
+    <button type="submit">Search</button>
+    <p class="muted">{{ runs | length }} run{{ "s" if runs | length != 1 }} found</p>
+    {% if runs %}
+    <table>
+      <tr><th>Run</th><th>Cell line</th><th>Mode</th><th>Operator</th><th>Start (UTC)</th><th>End (UTC)</th></tr>
+      {% for run in runs %}
+      <tr>
+        <td><a href="{{ url_for('run_page', run_id=run.id) }}">{{ run.name }}</a></td>
+        <td>{{ run.cell_line }}</td>
+        <td>{{ run.mode }}</td>
+        <td>{{ run.operator or "" }}</td>
+        <td>{{ run.start_time.strftime("%Y-%m-%d") if run.start_time else "" }}</td>
+        <td>{{ run.end_time.strftime("%Y-%m-%d") if run.end_time else "" }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+    {% else %}
+    <p class="muted">No run matches these filters.</p>
+    {% endif %}
+  </section>
+</form>
 {% endblock %}

@@ -39,6 +39,16 @@
               color: var(--ink); background: var(--surface); }
     .tabs a:hover  { border-color: var(--ink); }
     .tabs a.active { background: var(--fhnw-yellow); border-color: var(--ink); font-weight: 600; }
+    .search  { display: grid; grid-template-columns: 200px 1fr; gap: 1.5rem; align-items: start; }
+    .filters { background: var(--surface); border-left: 5px solid var(--fhnw-yellow);
+               border-radius: 4px; padding: 0.8rem; }
+    .filters fieldset { border: 0; padding: 0; margin: 0 0 1rem; }
+    .filters legend { font-weight: 600; margin-bottom: 0.3rem; }
+    .filters label { display: block; margin: 0.15rem 0; }
+    .filters input[type=date] { width: 100%; box-sizing: border-box; }
+    .filters a { margin-left: 0.6rem; }
+    .results input[type=search] { width: 70%; }
+    @media (max-width: 700px) { .search { grid-template-columns: 1fr; } }
     fieldset.days { border: 1px solid var(--line); border-radius: 4px; margin: 0.6rem 0; }
     fieldset.days label { display: inline-block; width: 6.5rem; font-size: 0.9rem; }
   </style>
