@@ -35,24 +35,25 @@
 <h2>Process view</h2>
 <nav class="tabs">
   {% for key, (title, _, _) in views.items() %}
-  <a href="{{ url_for('run_page', run_id=run.id, view=key, var=chosen.id if chosen) }}#views"
+  <a href="{{ url_for('run_page', run_id=run.id, view=key, var=chosen | map(attribute='id') | list) }}#views"
      {% if key == view_key %}class="active"{% endif %}>{{ title }}</a>
   {% endfor %}
 </nav>
 <p class="muted" id="views">{{ views[view_key][1] }}</p>
 {% if panels %}
   {% for panel in panels %}
-  <canvas id="panel{{ loop.index }}" height="{{ 75 if not loop.last else 90 }}"></canvas>
+  <div class="chart-card"><canvas id="panel{{ loop.index }}"></canvas></div>
   {% endfor %}
   <script>
     const panels = {{ panels | tojson }};
     panels.forEach((panel, i) => {
       const v = panel.variable;
-      timeChart(document.getElementById(`panel${i + 1}`), panel.series, {
+      timeChart(document.getElementById(`panel${i + 1}`), locationDatasets(panel.series, v.unit), {
         title: `${v.name} (${v.instrument})`,
         yLabel: `[${v.unit}]`,
         xLabel: i === panels.length - 1 ? "Time since inoculation [d]" : "",
         xMax: {{ duration_d | tojson }},
+        group: "view",
       });
     });
   </script>
@@ -60,27 +61,50 @@
   <p class="muted">This run has none of these variables.</p>
 {% endif %}
 
-<h2>Single variable</h2>
+<h2 id="compare">Compare variables</h2>
 {% if chosen %}
-<form method="get">
+<p class="muted">Up to {{ max_compare }} variables. Variables with the same unit share a
+  panel; different units get their own panel on the same time axis.</p>
+<form method="get" action="#compare" class="compare">
   <input type="hidden" name="view" value="{{ view_key }}">
-  <label>Variable
+  {% for c in chosen %}
+  <label class="slot slot{{ loop.index0 }}">
     <select name="var" onchange="this.form.submit()">
+      {% if not loop.first %}<option value="">&times; remove</option>{% endif %}
       {% for v in variables %}
-      <option value="{{ v.id }}" {% if v.id == chosen.id %}selected{% endif %}>
+      <option value="{{ v.id }}" {% if v.id == c.id %}selected{% endif %}>
         {{ v.name }} [{{ v.unit }}] ({{ v.instrument }})</option>
       {% endfor %}
     </select>
   </label>
+  {% endfor %}
+  {% if chosen | length < max_compare %}
+  <label class="slot add">
+    <select name="var" onchange="this.form.submit()">
+      <option value="" selected>+ add variable</option>
+      {% for v in variables if v not in chosen %}
+      <option value="{{ v.id }}">{{ v.name }} [{{ v.unit }}] ({{ v.instrument }})</option>
+      {% endfor %}
+    </select>
+  </label>
+  {% endif %}
   <noscript><button type="submit">Show</button></noscript>
 </form>
-<canvas id="chart" height="110"></canvas>
+{% for panel in compare %}
+<div class="chart-card {{ 'tall' if compare | length == 1 }}"><canvas id="compare{{ loop.index }}"></canvas></div>
+{% endfor %}
 <script>
-  timeChart(document.getElementById("chart"), {{ series | tojson }}, {
-    title: {{ (chosen.name ~ " during " ~ run.name) | tojson }},
-    yLabel: {{ (chosen.name ~ " [" ~ chosen.unit ~ "]") | tojson }},
-    xLabel: "Time since inoculation [d]",
-    xMax: {{ duration_d | tojson }},
+  const comparePanels = {{ compare | tojson }};
+  comparePanels.forEach((panel, i) => {
+    const names = panel.items.map(item => item.variable.name).join(", ");
+    timeChart(document.getElementById(`compare${i + 1}`), variableDatasets(panel.items), {
+      title: comparePanels.length === 1 && panel.items.length === 1
+             ? `${names} during {{ run.name }}` : names,
+      yLabel: `[${panel.unit}]`,
+      xLabel: i === comparePanels.length - 1 ? "Time since inoculation [d]" : "",
+      xMax: {{ duration_d | tojson }},
+      group: "compare",
+    });
   });
 </script>
 {% else %}

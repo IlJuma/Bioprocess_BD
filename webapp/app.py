@@ -8,7 +8,7 @@ Pages:
     /            home: title, about, database statistics, run search
     /run/<id>    one run: metadata, Cellosaurus link, instruments, a process
                  view (?view=<key>: stacked panels of related variables), chart
-                 of one variable (?var=<variable id>), sample table
+                 of up to 4 variables (?var=<id> repeated), sample table
     /run/<id>/raman   Raman spectra of one run, one per day overlaid
                  (?location=reactor|harvest, ?day=<n> repeated)
 
@@ -54,6 +54,9 @@ RUN_DATE_FIELDS = {"start": "r.start_time", "end": "r.end_time"}   # whitelist
 # in none of the PROCESS_VIEWS, so the page never draws the same curve twice
 # (viable cell density is already the first panel of the default view).
 DEFAULT_VARIABLE = "glucose"
+# The compare chart shows up to this many variables at once. Four = one per
+# colour of the first four palette slots; beyond that the panels get crowded.
+MAX_COMPARE = 4
 
 # The DB stores only the path of each .spc file (relative to the raw-data
 # folder); the app reads the file itself. Only run 1 has Raman data.
@@ -243,6 +246,37 @@ def view_panels(run_id: int, names: list[str], variables: list[dict]) -> list[di
             for name in names if name in by_name]
 
 
+def chosen_variables(variables: list[dict], requested: list[str]) -> list[dict]:
+    """The variables to compare: the requested ids this run has, in order,
+    without duplicates, at most MAX_COMPARE. Falls back to DEFAULT_VARIABLE."""
+    by_id = {str(v["id"]): v for v in variables}
+    chosen = []
+    for var_id in requested:
+        if var_id in by_id and by_id[var_id] not in chosen:
+            chosen.append(by_id[var_id])
+    chosen = chosen[:MAX_COMPARE]
+    if not chosen:
+        default = next((v for v in variables if v["name"] == DEFAULT_VARIABLE), None)
+        chosen = [default or variables[0]] if variables else []
+    return chosen
+
+
+def compare_panels(run_id: int, chosen: list[dict]) -> list[dict]:
+    """Group the chosen variables by unit: one panel per unit.
+
+    A chart has one y-axis, so only variables with the same unit share a
+    panel (glucose + lactate in g/L); different units go to stacked panels
+    that share the time axis. `slot` = position in the selection, which
+    fixes the colour of the variable in the chart.
+    """
+    panels: dict[str, dict] = {}
+    for slot, variable in enumerate(chosen):
+        panel = panels.setdefault(variable["unit"], {"unit": variable["unit"], "items": []})
+        panel["items"].append({"variable": variable, "slot": slot,
+                               "series": variable_series(run_id, variable["id"])})
+    return list(panels.values())
+
+
 def sample_table(run_id: int) -> list[dict]:
     """One row per sample, one column per variable in SAMPLE_TABLE_COLUMNS.
 
@@ -275,7 +309,7 @@ def run_duration_days(run: dict) -> float | None:
 @app.route("/run/<int:run_id>")
 def run_page(run_id: int):
     """Result page for one run: metadata + Cellosaurus link, instruments,
-    chart of one variable (?var=<id>) and the sample table."""
+    process view (?view=), compare chart (?var=<id>, up to 4) and the sample table."""
     rows = query("""
         SELECT r.*, c.name AS cell_line, c.cellosaurus_id, c.species
         FROM run r JOIN cell_line c ON c.id = r.cell_line_id
@@ -295,15 +329,13 @@ def run_page(run_id: int):
     view_key = request.args.get("view", DEFAULT_VIEW)
     view_key = view_key if view_key in PROCESS_VIEWS else DEFAULT_VIEW
     panels = view_panels(run_id, PROCESS_VIEWS[view_key][2], variables)
-    chosen = next((v for v in variables if str(v["id"]) == request.args.get("var")), None)
-    chosen = chosen or next((v for v in variables if v["name"] == DEFAULT_VARIABLE), None)
-    chosen = chosen or (variables[0] if variables else None)
-    series = variable_series(run_id, chosen["id"]) if chosen else {}
+    chosen = chosen_variables(variables, request.args.getlist("var"))
 
     return render_template("run.html", run=rows[0], instruments=instruments,
                            views=PROCESS_VIEWS, view_key=view_key, panels=panels,
                            duration_d=run_duration_days(rows[0]), raman_count=raman_count,
-                           variables=variables, chosen=chosen, series=series,
+                           variables=variables, chosen=chosen, max_compare=MAX_COMPARE,
+                           compare=compare_panels(run_id, chosen),
                            samples=sample_table(run_id), columns=SAMPLE_TABLE_COLUMNS)
 
 

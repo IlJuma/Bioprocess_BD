@@ -34,8 +34,9 @@
   folder (set RAMAN_RAW_DIR), e.g. {{ missing[0] }}.</p>
 {% endif %}
 
-<canvas id="raman" height="130"></canvas>
+<div class="chart-card tall"><canvas id="raman"></canvas></div>
 <script src="{{ url_for('static', filename='chart.umd.min.js') }}"></script>
+<script src="{{ url_for('static', filename='charts.js') }}"></script>
 <script>
   // Sequential colour by day (viridis, cut at 0.85: the last yellow is
   // nearly invisible on white). Anchors of matplotlib's viridis at 0, .25, .5, .75, 1.
@@ -61,14 +62,22 @@
     }))},
     options: {
       animation: false,
+      maintainAspectRatio: false,
+      interaction: {mode: "nearest", axis: "x", intersect: false},
       plugins: {
-        title: {display: true, align: "start",
+        tooltip: {backgroundColor: "rgba(20, 20, 20, 0.9)", padding: 8,
+                  callbacks: {title: items => `${items[0].parsed.x} cm⁻¹`}},
+        title: {display: true, align: "start", color: "#141414",
+                font: {size: 13, weight: "600"},
                 text: {{ ("Raman spectra, " ~ location ~ " probe, " ~ run.name) | tojson }}},
-        legend: {display: spectra.length > 1, align: "end"},
+        legend: {display: spectra.length > 1, align: "end",
+                 labels: {boxWidth: 14, boxHeight: 2}},
       },
       scales: {
-        x: {title: {display: true, text: "Raman shift [cm⁻¹]"}, grid: {display: false}},
-        y: {title: {display: true, text: "Intensity [counts]"}, grid: {color: "#eee"}},
+        x: {title: {display: true, text: "Raman shift [cm⁻¹]"}, grid: {display: false},
+            border: {display: false}},
+        y: {title: {display: true, text: "Intensity [counts]"}, grid: {color: "#e6e6e6"},
+            border: {display: false}},
       },
     },
   });
