@@ -69,7 +69,7 @@
   <input type="hidden" name="view" value="{{ view_key }}">
   {% for c in chosen %}
   <label class="slot slot{{ loop.index0 }}">
-    <select name="var" onchange="this.form.submit()">
+    <select name="var" onchange="this.form.requestSubmit()">
       {% if not loop.first %}<option value="">&times; remove</option>{% endif %}
       {% for v in variables %}
       <option value="{{ v.id }}" {% if v.id == c.id %}selected{% endif %}>
@@ -80,7 +80,7 @@
   {% endfor %}
   {% if chosen | length < max_compare %}
   <label class="slot add">
-    <select name="var" onchange="this.form.submit()">
+    <select name="var" onchange="this.form.requestSubmit()">
       <option value="" selected>+ add variable</option>
       {% for v in variables if v not in chosen %}
       <option value="{{ v.id }}">{{ v.name }} [{{ v.unit }}] ({{ v.instrument }})</option>

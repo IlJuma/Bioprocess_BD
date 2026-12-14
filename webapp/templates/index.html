@@ -51,7 +51,7 @@
     <table>
       <tr><th>Run</th><th>Cell line</th><th>Mode</th><th>Operator</th><th>Start (UTC)</th><th>End (UTC)</th></tr>
       {% for run in runs %}
-      <tr>
+      <tr class="clickable" onclick="if (!event.target.closest('a')) location.href = this.querySelector('a').href">
         <td><a href="{{ url_for('run_page', run_id=run.id) }}">{{ run.name }}</a></td>
         <td>{{ run.cell_line }}</td>
         <td>{{ run.mode }}</td>

@@ -106,7 +106,12 @@ function timeChart(canvas, datasets, opts) {
     data: {datasets},
     plugins: [crosshair],
     options: {
-      animation: false,
+      // Lines draw in over 400 ms when the page opens; hover stays instant
+      // (transitions.active = 0), and no animation at all for users who
+      // switched motion off in the OS.
+      animation: matchMedia("(prefers-reduced-motion: reduce)").matches ? false
+                 : {duration: 400, easing: "easeOutQuart"},
+      transitions: {active: {animation: {duration: 0}}},
       maintainAspectRatio: false,   // height comes from the .chart-card box
       layout: {padding: {top: 4, right: 8}},
       interaction: {mode: "nearest", axis: "x", intersect: false},

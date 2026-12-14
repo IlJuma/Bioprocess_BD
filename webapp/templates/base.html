@@ -67,6 +67,34 @@
        on every mouse move and must never push the chart up or down. */
     #readout { height: 1.5em; line-height: 1.5em; text-align: right; white-space: nowrap;
                overflow: hidden; font-variant-numeric: tabular-nums; }
+    /* --- Interaction feedback (CSS only) ----------------------------------
+       150 ms: long enough to see the change, short enough not to wait for it
+       (NN/g: ~100 ms reads as instant, past ~400 ms it slows the user). */
+    :root { --fast: 150ms ease-out; }
+    a, button, .tabs a, td, .stat, .chart-card, input, select {
+      transition: background-color var(--fast), color var(--fast), border-color var(--fast),
+                  box-shadow var(--fast), transform var(--fast), opacity var(--fast); }
+    /* Native checkboxes, radios and range inputs in the app's ink colour. */
+    body { accent-color: var(--ink); }
+    /* Keyboard focus always visible (mouse clicks don't show it). */
+    :focus-visible { outline: 3px solid var(--link); outline-offset: 2px; }
+    button:active, .tabs a:active { transform: translateY(1px); }
+    input[type=search]:focus, input[type=date]:focus, input[type=number]:focus, select:focus {
+      border-color: var(--ink); box-shadow: 0 0 0 3px rgba(253, 231, 14, 0.6); }
+    /* Cards rise a little under the mouse. */
+    .stat:hover, .chart-card:hover { transform: translateY(-2px);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08); }
+    /* Whole run row clickable: ink bar on the left + pointer. The bar is ink,
+       not yellow: yellow on the pale-yellow hover row would be invisible. */
+    tr.clickable { cursor: pointer; }
+    tr.clickable:hover td:first-child { box-shadow: inset 4px 0 0 var(--ink); }
+    /* Loading: set on <body> by the script below when a form is sent. */
+    body.loading .chart-card, body.loading table { opacity: 0.35; }
+    body.loading { cursor: progress; }
+    @media (prefers-reduced-motion: reduce) {
+      * { transition: none !important; }
+      .stat:hover, .chart-card:hover, button:active { transform: none; }
+    }
   </style>
 </head>
 <body>
@@ -75,5 +103,25 @@
     <small>FHNW · Databases</small>
   </div></header>
   <main class="wrap">{% block content %}{% endblock %}</main>
+  <script>
+    // Loading feedback: every form here is a GET that reloads the page, and
+    // the Raman page takes ~2 s (about 2 MB of spectra). On submit, fade the
+    // charts and turn the submit button into "Loading…".
+    document.querySelectorAll("form").forEach(form => {
+      form.addEventListener("submit", event => {
+        document.body.classList.add("loading");
+        // The button actually pressed; for a select that auto-submits there is
+        // none, so fall back to the form's first submit button.
+        const button = event.submitter || form.querySelector("button[type=submit], button:not([type])");
+        if (button) { button.dataset.label = button.textContent; button.textContent = "Loading…"; }
+      });
+    });
+    // Back button: the browser may restore the page from its cache in the
+    // "loading" state; undo it.
+    window.addEventListener("pageshow", () => {
+      document.body.classList.remove("loading");
+      document.querySelectorAll("button[data-label]").forEach(b => b.textContent = b.dataset.label);
+    });
+  </script>
 </body>
 </html>

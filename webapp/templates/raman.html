@@ -14,7 +14,7 @@
 {% if days %}
 <form method="get">
   <label>Probe
-    <select name="location" onchange="this.form.submit()">
+    <select name="location" onchange="this.form.requestSubmit()">
       {% for loc in ["reactor", "harvest"] %}
       <option value="{{ loc }}" {% if loc == location %}selected{% endif %}>{{ loc }}</option>
       {% endfor %}
