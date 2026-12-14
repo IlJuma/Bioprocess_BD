@@ -19,11 +19,12 @@ bpdb_reader (see roles.sql). Connection settings come from environment
 variables so no password ends up in git:
     DB_HOST (default 127.0.0.1)  DB_PORT (3306)  DB_NAME (bioprocess_db)
     DB_USER (bpdb_app)           DB_PASSWORD (empty)
-    FLASK_PORT (5000)
+    They can also be written in DB/.env (git-ignored), one KEY=value per line.
+    FLASK_PORT (5001)
     RAMAN_RAW_DIR (../app/data_example/Perfusion_run1): folder the
                  raman_spectrum.file_path values are relative to
 
-Run:  DB_PASSWORD=... uv run webapp/app.py     then open http://127.0.0.1:5000
+Run:  uv run webapp/app.py     then open http://127.0.0.1:5001
 """
 
 import os
@@ -39,6 +40,30 @@ from scipy.signal import savgol_filter
 # ----------------------------------------------------------------------------
 # Config
 # ----------------------------------------------------------------------------
+# Local secrets file (DB/.env, git-ignored): lines like DB_PASSWORD=... so the
+# app starts with a plain `uv run webapp/app.py`. Variables already set in the
+# shell win over the file.
+ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
+
+
+def load_env_file(path: Path) -> None:
+    """Copy KEY=value lines of a .env file into os.environ (no overwrite).
+
+    Written by hand instead of adding python-dotenv: ten lines, one less
+    dependency. Blank lines and # comments are skipped.
+    """
+    if not path.is_file():
+        return
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip("'\""))
+
+
+load_env_file(ENV_FILE)
+
 DB_CONFIG = {
     "host": os.environ.get("DB_HOST", "127.0.0.1"),
     "port": int(os.environ.get("DB_PORT", "3306")),   # MySQL default port
@@ -46,9 +71,8 @@ DB_CONFIG = {
     "user": os.environ.get("DB_USER", "bpdb_app"),     # read-only, see roles.sql
     "password": os.environ.get("DB_PASSWORD", ""),
 }
-# Flask default port. On macOS the AirPlay Receiver can hold 5000: then start
-# with FLASK_PORT=5001 (or switch AirPlay Receiver off in System Settings).
-PORT = int(os.environ.get("FLASK_PORT", "5000"))
+# 5001, not Flask's usual 5000: on macOS the AirPlay Receiver holds 5000.
+PORT = int(os.environ.get("FLASK_PORT", "5001"))
 
 # Run search filters. The values mirror the ENUM of run.mode in schema.sql.
 RUN_MODES = ["batch", "fed-batch", "perfusion"]
