@@ -11,7 +11,8 @@ Pages:
                  of up to 4 variables (?var=<id> repeated), sample table
     /run/<id>/raman   Raman spectra of one run, one per day overlaid
                  (?location=reactor|harvest, ?from=<n>&to=<n> day range,
-                 ?prep=raw|sg|sg1|snv preprocessing)
+                 ?prep=raw|sg|snv preprocessing, for sg also
+                 ?window=<points>&order=<n>&deriv=0|1|2)
 
 Reads only; it connects as bpdb_app, a user with the read-only role
 bpdb_reader (see roles.sql). Connection settings come from environment
@@ -69,22 +70,23 @@ RAMAN_RAW_DIR = Path(os.environ.get(
 # ~09:00 local), so it can be compared with that day's offline values.
 RAMAN_DAILY_HOUR_UTC = 7
 
-# Spectral preprocessing, applied to each spectrum on its own.
-# key -> (menu label, y-axis label).
-RAMAN_PREPROCESSING = {
-    "raw": ("Raw", "Intensity [counts]"),
-    "sg":  ("Savitzky-Golay smoothing", "Intensity [counts]"),
-    "sg1": ("Savitzky-Golay 1st derivative", "dI/d(shift) [counts/cm⁻¹]"),
-    "snv": ("SNV", "SNV intensity [-]"),
-}
-# Savitzky-Golay: fit a polynomial of order SG_POLYORDER in a sliding window of
-# SG_WINDOW points. The spectra have 1 point per cm-1, so 15 points = 15 cm-1:
+# Spectral preprocessing, applied to each spectrum on its own. key -> menu label.
+RAMAN_PREPROCESSING = {"raw": "Raw", "sg": "Savitzky-Golay", "snv": "SNV"}
+
+# Savitzky-Golay: fit a polynomial of order `order` in a sliding window of
+# `window` points and keep its value (deriv 0) or its derivative (1, 2) at the
+# centre. The user sets the three values; these are the defaults and bounds.
+# Default window 15: the spectra have 1 point per cm-1, so 15 points = 15 cm-1,
 # narrower than most Raman bands of an aqueous culture (~10-30 cm-1 wide), so
 # peaks are not flattened, wide enough to average out the pixel noise. Window
-# 15 / order 2 is a common starting point, not a universal optimum: Rinnan et
-# al. 2009, TrAC 28:1201, doi:10.1016/j.trac.2009.07.007.
-SG_WINDOW = 15
-SG_POLYORDER = 2
+# 15 / order 2 / 1st derivative is a common starting point, not a universal
+# optimum: Rinnan et al. 2009, TrAC 28:1201, doi:10.1016/j.trac.2009.07.007.
+SG_DEFAULT = {"window": 15, "order": 2, "deriv": 1}
+# Window: >= 5 so an order-2 or higher fit has points to average; <= 101
+# (101 cm-1) because beyond that the window is wider than the bands and
+# flattens them. Order <= 5: higher orders follow the noise instead of
+# smoothing it. Deriv <= 2: the derivatives used in spectroscopy (Rinnan 2009).
+SG_BOUNDS = {"window": (5, 101), "order": (1, 5), "deriv": (0, 2)}
 
 # Process views: related variables shown as stacked panels sharing the time
 # axis (one y-axis per panel: the variables have different units).
@@ -389,23 +391,56 @@ def read_spectrum(file_path: str) -> tuple[np.ndarray, np.ndarray] | None:
     return np.asarray(spectrum.xarray, dtype=float), np.asarray(spectrum.yarray, dtype=float)
 
 
-def preprocess(y: np.ndarray, method: str) -> np.ndarray:
+def sg_params(args) -> dict[str, int]:
+    """Read window, order and deriv from the query string and make them valid.
+
+    Each value is clamped to SG_BOUNDS (missing or not a number -> SG_DEFAULT).
+    Then the rules of the method: the window is odd, so it is centred on the
+    point being computed; the order is below the window size, otherwise the
+    polynomial passes through every point and smooths nothing; the derivative
+    is at most the order (the 3rd derivative of a parabola is just 0).
+    The corrected values are shown back in the form.
+    """
+    params = {}
+    for name, (low, high) in SG_BOUNDS.items():
+        text = args.get(name, "")
+        value = int(text) if text.isdigit() else SG_DEFAULT[name]
+        params[name] = min(max(value, low), high)
+    if params["window"] % 2 == 0:
+        params["window"] += 1
+    params["order"] = min(params["order"], params["window"] - 1)
+    params["deriv"] = min(params["deriv"], params["order"])
+    return params
+
+
+def preprocess(y: np.ndarray, method: str, sg: dict[str, int]) -> np.ndarray:
     """Apply one RAMAN_PREPROCESSING method to an intensity array (same length out).
 
-    sg   Savitzky-Golay smoothing: removes pixel noise, keeps band shape.
-    sg1  Savitzky-Golay 1st derivative: a flat or slowly rising background
-         (fluorescence) has a ~0 derivative, so mostly the bands remain.
+    sg   Savitzky-Golay. deriv 0 = smoothing: removes pixel noise, keeps band
+         shape. deriv 1: a flat or slowly rising background (fluorescence) has
+         a ~0 derivative, so mostly the bands remain. deriv 2: also removes a
+         linearly sloping background; bands become negative peaks.
     snv  Standard Normal Variate: (y - mean) / std of the spectrum itself.
          Removes differences in overall intensity and offset between spectra
          (Barnes et al. 1989, Appl. Spectrosc. 43:772, doi:10.1366/0003702894202201).
     """
     if method == "sg":
-        return savgol_filter(y, SG_WINDOW, SG_POLYORDER)
-    if method == "sg1":
-        return savgol_filter(y, SG_WINDOW, SG_POLYORDER, deriv=1)   # x step = 1 cm-1
+        # x step = 1 cm-1, so the derivative is per cm-1 without rescaling.
+        return savgol_filter(y, sg["window"], sg["order"], deriv=sg["deriv"])
     if method == "snv":
         return (y - y.mean()) / y.std()
     return y
+
+
+def y_axis_label(method: str, sg: dict[str, int]) -> str:
+    """Y-axis title with units for the chosen preprocessing."""
+    if method == "snv":
+        return "SNV intensity [-]"
+    if method == "sg" and sg["deriv"] == 1:
+        return "dI/d(shift) [counts/cm⁻¹]"
+    if method == "sg" and sg["deriv"] == 2:
+        return "d²I/d(shift)² [counts/cm⁻²]"
+    return "Intensity [counts]"
 
 
 def day_index(text: str | None, n_days: int, default: int) -> int:
@@ -428,6 +463,7 @@ def raman_page(run_id: int):
 
     prep = request.args.get("prep", "raw")
     prep = prep if prep in RAMAN_PREPROCESSING else "raw"
+    sg = sg_params(request.args)
     first = day_index(request.args.get("from"), len(days), 0)
     last = day_index(request.args.get("to"), len(days), len(days) - 1)
     first, last = min(first, last), max(first, last)     # from > to: swap, don't fail
@@ -439,13 +475,14 @@ def raman_page(run_id: int):
             missing.append(row["file_path"])
             continue
         shift, intensity = spectrum
-        intensity = preprocess(intensity, prep)
+        intensity = preprocess(intensity, prep, sg)
         spectra.append({"day": round(float(row["day"]), 1),
                         "points": [{"x": round(float(x), 1), "y": round(float(y), 4)}
                                    for x, y in zip(shift, intensity)]})
 
     return render_template("raman.html", run=rows[0], location=location, days=days,
-                           first=first, last=last, prep=prep,
+                           first=first, last=last, prep=prep, sg=sg,
+                           sg_bounds=SG_BOUNDS, y_label=y_axis_label(prep, sg),
                            preprocessing=RAMAN_PREPROCESSING, spectra=spectra,
                            missing=missing)
 

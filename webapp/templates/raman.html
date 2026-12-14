@@ -7,7 +7,7 @@
   One in-line spectrum per day, the one closest to the daily sample (07:00 UTC).
   Colour goes from dark (early) to light (late) along the run. In the raw spectra
   the rising background over the run is mostly fluorescence, not a chemical signal:
-  the Savitzky-Golay 1st derivative removes most of it, SNV removes differences in
+  the Savitzky-Golay 1st derivative (derivative = 1) removes most of it, SNV removes differences in
   overall intensity between spectra.
 </p>
 
@@ -35,12 +35,24 @@
     </select>
   </label>
   <label>Preprocessing
-    <select name="prep">
-      {% for key, (label, _) in preprocessing.items() %}
+    <select name="prep"
+            onchange="document.getElementById('sg-params').hidden = this.value !== 'sg'">
+      {% for key, label in preprocessing.items() %}
       <option value="{{ key }}" {% if key == prep %}selected{% endif %}>{{ label }}</option>
       {% endfor %}
     </select>
   </label>
+  <span id="sg-params" {% if prep != "sg" %}hidden{% endif %}>
+    <label>window [points]
+      <input type="number" name="window" value="{{ sg.window }}" step="2"
+             min="{{ sg_bounds.window[0] }}" max="{{ sg_bounds.window[1] }}"></label>
+    <label>polynomial order
+      <input type="number" name="order" value="{{ sg.order }}"
+             min="{{ sg_bounds.order[0] }}" max="{{ sg_bounds.order[1] }}"></label>
+    <label>derivative
+      <input type="number" name="deriv" value="{{ sg.deriv }}"
+             min="{{ sg_bounds.deriv[0] }}" max="{{ sg_bounds.deriv[1] }}"></label>
+  </span>
   <button type="submit">Show</button>
 </form>
 
@@ -84,7 +96,7 @@
                   callbacks: {title: items => `${items[0].parsed.x} cm⁻¹`}},
         title: {display: true, align: "start", color: "#141414",
                 font: {size: 13, weight: "600"},
-                text: {{ ("Raman spectra, " ~ location ~ " probe, " ~ run.name ~ " (" ~ preprocessing[prep][0] ~ ")") | tojson }}},
+                text: {{ ("Raman spectra, " ~ location ~ " probe, " ~ run.name ~ " (" ~ (preprocessing[prep] ~ (", window " ~ sg.window ~ ", order " ~ sg.order ~ ", derivative " ~ sg.deriv if prep == "sg" else "")) ~ ")") | tojson }}},
         // Past ~8 lines the legend takes more room than the chart: the colour
         // scale (dark = early, light = late) and the tooltip identify the day.
         legend: {display: spectra.length > 1 && spectra.length <= 8, align: "end",
@@ -93,7 +105,7 @@
       scales: {
         x: {title: {display: true, text: "Raman shift [cm⁻¹]"}, grid: {display: false},
             border: {display: false}},
-        y: {title: {display: true, text: {{ preprocessing[prep][1] | tojson }}}, grid: {color: "#e6e6e6"},
+        y: {title: {display: true, text: {{ y_label | tojson }}}, grid: {color: "#e6e6e6"},
             border: {display: false}},
       },
     },
