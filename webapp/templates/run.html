@@ -42,7 +42,7 @@
 <h2>Process view</h2>
 <nav class="tabs">
   {% for key, (title, _, _) in views.items() %}
-  <a href="{{ url_for('run_page', run_id=run.id, view=key, var=chosen | map(attribute='id') | list) }}#views"
+  <a href="{{ url_for('run_page', run_id=run.id, view=key, var=chosen | map(attribute='id') | list, location=location or none) }}#views"
      {% if key == view_key %}class="active"{% endif %}>{{ title }}</a>
   {% endfor %}
 </nav>
@@ -74,6 +74,7 @@
   panel; different units get their own panel on the same time axis.</p>
 <form method="get" action="#compare" class="compare">
   <input type="hidden" name="view" value="{{ view_key }}">
+  {% if location %}<input type="hidden" name="location" value="{{ location }}">{% endif %}
   {% for c in chosen %}
   <label class="slot slot{{ loop.index0 }}">
     <select name="var" onchange="this.form.requestSubmit()">
@@ -118,7 +119,15 @@
 <p class="muted">No measurements for this run.</p>
 {% endif %}
 
-<h2>Samples</h2>
+<h2 id="samples">Samples</h2>
+<nav class="tabs">
+  {% for loc in [""] + locations %}
+  <a href="{{ url_for('run_page', run_id=run.id, view=view_key, var=chosen | map(attribute='id') | list, location=loc or none) }}#samples"
+     {% if loc == location %}class="active"{% endif %}>{{ loc | capitalize or "All" }}</a>
+  {% endfor %}
+  <span class="muted">{{ samples | length }} samples</span>
+</nav>
+{% if samples %}
 <table>
   <tr><th>Sample</th><th>Taken at (UTC)</th><th>Location</th>
       {% for _, header in columns %}<th>{{ header }}</th>{% endfor %}</tr>
@@ -129,4 +138,7 @@
       {% endfor %}</tr>
   {% endfor %}
 </table>
+{% else %}
+<p class="muted">No {{ location }} samples in this run.</p>
+{% endif %}
 {% endblock %}

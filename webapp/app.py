@@ -120,6 +120,9 @@ SAMPLE_TABLE_COLUMNS = [
     ("titer",               "Titer [g/L]"),
 ]
 
+# Values of sample.location (ENUM in schema.sql): the sample-table filter tabs.
+SAMPLE_LOCATIONS = ["reactor", "harvest"]
+
 app = Flask(__name__)
 
 
@@ -293,8 +296,11 @@ def compare_panels(run_id: int, chosen: list[dict]) -> list[dict]:
     return list(panels.values())
 
 
-def sample_table(run_id: int) -> list[dict]:
+def sample_table(run_id: int, location: str = "") -> list[dict]:
     """One row per sample, one column per variable in SAMPLE_TABLE_COLUMNS.
+
+    location: '' = all samples, else only 'reactor' or 'harvest' samples
+    (checked against SAMPLE_LOCATIONS by the caller; passed as %s anyway).
 
     The long table (one row per value) is pivoted in SQL with conditional
     aggregation: MAX(CASE WHEN variable = x THEN value END) per column.
@@ -309,10 +315,10 @@ def sample_table(run_id: int) -> list[dict]:
         FROM sample s
         JOIN sample_measurement sm ON sm.sample_id = s.id
         JOIN variable v ON v.id = sm.variable_id
-        WHERE s.run_id = %s
+        WHERE s.run_id = %s AND (%s = '' OR s.location = %s)
         GROUP BY s.id
         ORDER BY s.taken_at
-    """, (run_id,))
+    """, (run_id, location, location))
 
 
 def run_instruments(run_id: int) -> list[dict]:
@@ -358,7 +364,8 @@ def run_duration_days(run: dict) -> float | None:
 @app.route("/run/<int:run_id>")
 def run_page(run_id: int):
     """Result page for one run: metadata + Cellosaurus link, instruments,
-    process view (?view=), compare chart (?var=<id>, up to 4) and the sample table."""
+    process view (?view=), compare chart (?var=<id>, up to 4) and the sample
+    table, optionally only reactor or harvest samples (?location=)."""
     rows = query("""
         SELECT r.*, c.name AS cell_line, c.cellosaurus_id, c.species
         FROM run r JOIN cell_line c ON c.id = r.cell_line_id
@@ -375,13 +382,16 @@ def run_page(run_id: int):
     view_key = view_key if view_key in PROCESS_VIEWS else DEFAULT_VIEW
     panels = view_panels(run_id, PROCESS_VIEWS[view_key][2], variables)
     chosen = chosen_variables(variables, request.args.getlist("var"))
+    location = request.args.get("location", "")
+    location = location if location in SAMPLE_LOCATIONS else ""      # "" = all
 
     return render_template("run.html", run=rows[0], instruments=instruments,
                            views=PROCESS_VIEWS, view_key=view_key, panels=panels,
                            duration_d=run_duration_days(rows[0]), raman_count=raman_count,
                            variables=variables, chosen=chosen, max_compare=MAX_COMPARE,
                            compare=compare_panels(run_id, chosen),
-                           samples=sample_table(run_id), columns=SAMPLE_TABLE_COLUMNS)
+                           samples=sample_table(run_id, location), columns=SAMPLE_TABLE_COLUMNS,
+                           location=location, locations=SAMPLE_LOCATIONS)
 
 
 def raman_daily_spectra(run_id: int, location: str) -> list[dict]:
