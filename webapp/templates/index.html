@@ -36,12 +36,8 @@
     </fieldset>
     <fieldset>
       <legend>Date</legend>
-      <label><input type="radio" name="date" value="start"
-                    {% if filters.date == "start" %}checked{% endif %}> start</label>
-      <label><input type="radio" name="date" value="end"
-                    {% if filters.date == "end" %}checked{% endif %}> end</label>
-      <label>from <input type="date" name="from" value="{{ filters.from }}"></label>
-      <label>to <input type="date" name="to" value="{{ filters.to }}"></label>
+      <label>Started on or after <input type="date" name="start" value="{{ filters.start }}"></label>
+      <label>Ended on or before <input type="date" name="end" value="{{ filters.end }}"></label>
     </fieldset>
     <button type="submit">Apply</button>
     <a href="{{ url_for('home') }}">Reset</a>

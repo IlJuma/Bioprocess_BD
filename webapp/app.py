@@ -48,7 +48,6 @@ PORT = int(os.environ.get("FLASK_PORT", "5000"))
 
 # Run search filters. The values mirror the ENUM of run.mode in schema.sql.
 RUN_MODES = ["batch", "fed-batch", "perfusion"]
-RUN_DATE_FIELDS = {"start": "r.start_time", "end": "r.end_time"}   # whitelist
 
 # Variable of the single-variable chart when the run page opens. Glucose is
 # in none of the PROCESS_VIEWS, so the page never draws the same curve twice
@@ -134,14 +133,13 @@ def database_stats() -> dict:
     """)[0]
 
 
-def search_runs(operator: str, modes: list[str], date_field: str,
-                date_from: str, date_to: str) -> list[dict]:
-    """Runs filtered by operator name, mode(s) and a date range on start or end.
+def search_runs(operator: str, modes: list[str],
+                started_after: str, ended_before: str) -> list[dict]:
+    """Runs filtered by operator name, mode(s), start date and end date.
 
-    The WHERE clause is assembled from the filters actually set. Values always
-    go in as %s parameters; the only piece pasted into the SQL is the date
-    column, and that comes from a fixed whitelist (RUN_DATE_FIELDS), never
-    from the user's text.
+    started_after keeps runs that started on or after that day; ended_before
+    keeps runs that ended on or before that day. The WHERE clause is assembled
+    from the filters actually set; values always go in as %s parameters.
     """
     conditions, params = [], []
     if operator:
@@ -150,13 +148,12 @@ def search_runs(operator: str, modes: list[str], date_field: str,
     if modes:
         conditions.append("r.mode IN (" + ", ".join(["%s"] * len(modes)) + ")")
         params.extend(modes)
-    column = RUN_DATE_FIELDS[date_field]
-    if date_from:
-        conditions.append(f"DATE({column}) >= %s")
-        params.append(date_from)
-    if date_to:
-        conditions.append(f"DATE({column}) <= %s")
-        params.append(date_to)
+    if started_after:
+        conditions.append("DATE(r.start_time) >= %s")
+        params.append(started_after)
+    if ended_before:
+        conditions.append("DATE(r.end_time) <= %s")
+        params.append(ended_before)
     where = "WHERE " + " AND ".join(conditions) if conditions else ""
     return query(f"""
         SELECT r.id, r.name, r.operator, r.mode, r.start_time, r.end_time,
@@ -182,16 +179,14 @@ def valid_date(text: str) -> str:
 @app.route("/")
 def home():
     """Home page: about, statistics, run search by operator (?q=) with side
-    filters: mode (?mode= repeated), date range (?from=, ?to=) on start or end (?date=)."""
+    filters: mode (?mode= repeated), started on/after (?start=), ended on/before (?end=)."""
     filters = {
         "q": request.args.get("q", "").strip(),
         "modes": [m for m in request.args.getlist("mode") if m in RUN_MODES],
-        "date": request.args.get("date") if request.args.get("date") in RUN_DATE_FIELDS else "start",
-        "from": valid_date(request.args.get("from", "")),
-        "to": valid_date(request.args.get("to", "")),
+        "start": valid_date(request.args.get("start", "")),
+        "end": valid_date(request.args.get("end", "")),
     }
-    runs = search_runs(filters["q"], filters["modes"], filters["date"],
-                       filters["from"], filters["to"])
+    runs = search_runs(filters["q"], filters["modes"], filters["start"], filters["end"])
     return render_template("index.html", stats=database_stats(), runs=runs,
                            filters=filters, run_modes=RUN_MODES)
 
