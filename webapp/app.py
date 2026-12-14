@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["flask", "pymysql", "spc-io"]
+# dependencies = ["flask", "pymysql", "spc-io", "numpy", "scipy"]
 # ///
 """Bioprocess DB web app: browse cultivation runs stored in MySQL (bioprocess_db).
 
@@ -10,7 +10,8 @@ Pages:
                  view (?view=<key>: stacked panels of related variables), chart
                  of up to 4 variables (?var=<id> repeated), sample table
     /run/<id>/raman   Raman spectra of one run, one per day overlaid
-                 (?location=reactor|harvest, ?day=<n> repeated)
+                 (?location=reactor|harvest, ?from=<n>&to=<n> day range,
+                 ?prep=raw|sg|sg1|snv preprocessing)
 
 Reads only; it connects as bpdb_app, a user with the read-only role
 bpdb_reader (see roles.sql). Connection settings come from environment
@@ -28,9 +29,11 @@ import os
 from datetime import date
 from pathlib import Path
 
+import numpy as np
 import pymysql
 import spc_io
 from flask import Flask, abort, render_template, request
+from scipy.signal import savgol_filter
 
 # ----------------------------------------------------------------------------
 # Config
@@ -65,7 +68,23 @@ RAMAN_RAW_DIR = Path(os.environ.get(
 # The daily spectrum shown is the one closest to the daily sample (07:00 UTC,
 # ~09:00 local), so it can be compared with that day's offline values.
 RAMAN_DAILY_HOUR_UTC = 7
-RAMAN_DEFAULT_LINES = 6     # days pre-selected: enough to see a trend, still readable
+
+# Spectral preprocessing, applied to each spectrum on its own.
+# key -> (menu label, y-axis label).
+RAMAN_PREPROCESSING = {
+    "raw": ("Raw", "Intensity [counts]"),
+    "sg":  ("Savitzky-Golay smoothing", "Intensity [counts]"),
+    "sg1": ("Savitzky-Golay 1st derivative", "dI/d(shift) [counts/cm⁻¹]"),
+    "snv": ("SNV", "SNV intensity [-]"),
+}
+# Savitzky-Golay: fit a polynomial of order SG_POLYORDER in a sliding window of
+# SG_WINDOW points. The spectra have 1 point per cm-1, so 15 points = 15 cm-1:
+# narrower than most Raman bands of an aqueous culture (~10-30 cm-1 wide), so
+# peaks are not flattened, wide enough to average out the pixel noise. Window
+# 15 / order 2 is a common starting point, not a universal optimum: Rinnan et
+# al. 2009, TrAC 28:1201, doi:10.1016/j.trac.2009.07.007.
+SG_WINDOW = 15
+SG_POLYORDER = 2
 
 # Process views: related variables shown as stacked panels sharing the time
 # axis (one y-axis per panel: the variables have different units).
@@ -356,32 +375,50 @@ def raman_daily_spectra(run_id: int, location: str) -> list[dict]:
     """, (RAMAN_DAILY_HOUR_UTC, run_id, location))
 
 
-def read_spectrum(file_path: str) -> list[dict] | None:
-    """Read one .spc file -> [{"x": Raman shift [cm-1], "y": intensity [counts]}, ...].
+def read_spectrum(file_path: str) -> tuple[np.ndarray, np.ndarray] | None:
+    """Read one .spc file -> (Raman shift [cm-1], intensity [counts]), two arrays of ~3300 points.
 
-    ~3300 points from 100 to 3425 cm-1. Returns None if the file is missing
-    (e.g. the raw data is not on this computer).
+    Shift goes from 100 to 3425 cm-1, 1 point per cm-1. Returns None if the
+    file is missing (e.g. the raw data is not on this computer).
     """
     path = RAMAN_RAW_DIR / file_path
     if not path.is_file():
         return None
     with open(path, "rb") as fh:
         spectrum = spc_io.SPC.from_bytes_io(fh)[0]
-    return [{"x": round(float(x), 1), "y": round(float(y), 1)}
-            for x, y in zip(spectrum.xarray, spectrum.yarray)]
+    return np.asarray(spectrum.xarray, dtype=float), np.asarray(spectrum.yarray, dtype=float)
 
 
-def default_days(n_days: int) -> list[int]:
-    """Indices of RAMAN_DEFAULT_LINES days spread evenly over the run (first and last included)."""
-    if n_days <= RAMAN_DEFAULT_LINES:
-        return list(range(n_days))
-    step = (n_days - 1) / (RAMAN_DEFAULT_LINES - 1)
-    return sorted({round(i * step) for i in range(RAMAN_DEFAULT_LINES)})
+def preprocess(y: np.ndarray, method: str) -> np.ndarray:
+    """Apply one RAMAN_PREPROCESSING method to an intensity array (same length out).
+
+    sg   Savitzky-Golay smoothing: removes pixel noise, keeps band shape.
+    sg1  Savitzky-Golay 1st derivative: a flat or slowly rising background
+         (fluorescence) has a ~0 derivative, so mostly the bands remain.
+    snv  Standard Normal Variate: (y - mean) / std of the spectrum itself.
+         Removes differences in overall intensity and offset between spectra
+         (Barnes et al. 1989, Appl. Spectrosc. 43:772, doi:10.1366/0003702894202201).
+    """
+    if method == "sg":
+        return savgol_filter(y, SG_WINDOW, SG_POLYORDER)
+    if method == "sg1":
+        return savgol_filter(y, SG_WINDOW, SG_POLYORDER, deriv=1)   # x step = 1 cm-1
+    if method == "snv":
+        return (y - y.mean()) / y.std()
+    return y
+
+
+def day_index(text: str | None, n_days: int, default: int) -> int:
+    """Parse a day index from the query string, clamped to 0..n_days-1."""
+    if text is None or not text.isdigit():
+        return default
+    return min(int(text), n_days - 1)
 
 
 @app.route("/run/<int:run_id>/raman")
 def raman_page(run_id: int):
-    """Raman spectra of one run: one per day, the selected days overlaid."""
+    """Raman spectra of one run: one per day in the chosen day range, overlaid,
+    raw or preprocessed."""
     rows = query("SELECT id, name FROM run WHERE id = %s", (run_id,))
     if not rows:
         abort(404)
@@ -389,19 +426,28 @@ def raman_page(run_id: int):
     location = location if location in ("reactor", "harvest") else "reactor"
     days = raman_daily_spectra(run_id, location)
 
-    picked = {int(d) for d in request.args.getlist("day") if d.isdigit()}
-    picked = {d for d in picked if d < len(days)} or set(default_days(len(days)))
+    prep = request.args.get("prep", "raw")
+    prep = prep if prep in RAMAN_PREPROCESSING else "raw"
+    first = day_index(request.args.get("from"), len(days), 0)
+    last = day_index(request.args.get("to"), len(days), len(days) - 1)
+    first, last = min(first, last), max(first, last)     # from > to: swap, don't fail
+
     spectra, missing = [], []
-    for index in sorted(picked):
-        points = read_spectrum(days[index]["file_path"])
-        if points is None:
-            missing.append(days[index]["file_path"])
+    for row in days[first:last + 1]:
+        spectrum = read_spectrum(row["file_path"])
+        if spectrum is None:
+            missing.append(row["file_path"])
             continue
-        spectra.append({"day": round(float(days[index]["day"]), 1),
-                        "acquired_at": str(days[index]["acquired_at"]), "points": points})
+        shift, intensity = spectrum
+        intensity = preprocess(intensity, prep)
+        spectra.append({"day": round(float(row["day"]), 1),
+                        "points": [{"x": round(float(x), 1), "y": round(float(y), 4)}
+                                   for x, y in zip(shift, intensity)]})
 
     return render_template("raman.html", run=rows[0], location=location, days=days,
-                           picked=picked, spectra=spectra, missing=missing)
+                           first=first, last=last, prep=prep,
+                           preprocessing=RAMAN_PREPROCESSING, spectra=spectra,
+                           missing=missing)
 
 
 def main() -> None:

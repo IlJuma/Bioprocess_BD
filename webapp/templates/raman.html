@@ -5,8 +5,10 @@
 <h1>Raman spectra</h1>
 <p class="muted">
   One in-line spectrum per day, the one closest to the daily sample (07:00 UTC).
-  Colour goes from dark (early) to light (late) along the run. Raw intensities:
-  the rising background over the run is mostly fluorescence, not a chemical signal.
+  Colour goes from dark (early) to light (late) along the run. In the raw spectra
+  the rising background over the run is mostly fluorescence, not a chemical signal:
+  the Savitzky-Golay 1st derivative removes most of it, SNV removes differences in
+  overall intensity between spectra.
 </p>
 
 {% if days %}
@@ -18,14 +20,27 @@
       {% endfor %}
     </select>
   </label>
-  <fieldset class="days">
-    <legend>Days</legend>
-    {% for d in days %}
-    <label><input type="checkbox" name="day" value="{{ loop.index0 }}"
-                  {% if loop.index0 in picked %}checked{% endif %}>
-      day {{ "%.1f" | format(d.day) }}</label>
-    {% endfor %}
-  </fieldset>
+  <label>from
+    <select name="from">
+      {% for d in days %}
+      <option value="{{ loop.index0 }}" {% if loop.index0 == first %}selected{% endif %}>day {{ "%.1f" | format(d.day) }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>to
+    <select name="to">
+      {% for d in days %}
+      <option value="{{ loop.index0 }}" {% if loop.index0 == last %}selected{% endif %}>day {{ "%.1f" | format(d.day) }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Preprocessing
+    <select name="prep">
+      {% for key, (label, _) in preprocessing.items() %}
+      <option value="{{ key }}" {% if key == prep %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </label>
   <button type="submit">Show</button>
 </form>
 
@@ -69,14 +84,16 @@
                   callbacks: {title: items => `${items[0].parsed.x} cm⁻¹`}},
         title: {display: true, align: "start", color: "#141414",
                 font: {size: 13, weight: "600"},
-                text: {{ ("Raman spectra, " ~ location ~ " probe, " ~ run.name) | tojson }}},
-        legend: {display: spectra.length > 1, align: "end",
+                text: {{ ("Raman spectra, " ~ location ~ " probe, " ~ run.name ~ " (" ~ preprocessing[prep][0] ~ ")") | tojson }}},
+        // Past ~8 lines the legend takes more room than the chart: the colour
+        // scale (dark = early, light = late) and the tooltip identify the day.
+        legend: {display: spectra.length > 1 && spectra.length <= 8, align: "end",
                  labels: {boxWidth: 14, boxHeight: 2}},
       },
       scales: {
         x: {title: {display: true, text: "Raman shift [cm⁻¹]"}, grid: {display: false},
             border: {display: false}},
-        y: {title: {display: true, text: "Intensity [counts]"}, grid: {color: "#e6e6e6"},
+        y: {title: {display: true, text: {{ preprocessing[prep][1] | tojson }}}, grid: {color: "#e6e6e6"},
             border: {display: false}},
       },
     },
