@@ -61,8 +61,11 @@
   folder (set RAMAN_RAW_DIR), e.g. {{ missing[0] }}.</p>
 {% endif %}
 
+<p class="muted">Zoom: drag a box over the region, or scroll on the chart.
+  Double-click or <button type="button" id="reset-zoom">Reset zoom</button> to go back.</p>
 <div class="chart-card tall"><canvas id="raman"></canvas></div>
 <script src="{{ url_for('static', filename='chart.umd.min.js') }}"></script>
+<script src="{{ url_for('static', filename='chartjs-plugin-zoom.min.js') }}"></script>
 <script src="{{ url_for('static', filename='charts.js') }}"></script>
 <script>
   // Sequential colour by day (viridis, cut at 0.85: the last yellow is
@@ -76,7 +79,7 @@
   }
   const spectra = {{ spectra | tojson }};
   const lastDay = {{ days[-1].day | float | tojson }};
-  new Chart(document.getElementById("raman"), {
+  const chart = new Chart(document.getElementById("raman"), {
     type: "scatter",
     data: {datasets: spectra.map(s => ({
       label: `day ${s.day}`,
@@ -92,6 +95,10 @@
       maintainAspectRatio: false,
       interaction: {mode: "nearest", axis: "x", intersect: false},
       plugins: {
+        // chartjs-plugin-zoom 2.0.1 (static/, MIT). Box zoom by dragging and
+        // wheel zoom, both axes. Panning would need Hammer.js: not loaded.
+        zoom: {zoom: {drag: {enabled: true, backgroundColor: "rgba(42, 120, 214, 0.15)"},
+                      wheel: {enabled: true}, mode: "xy"}},
         tooltip: {backgroundColor: "rgba(20, 20, 20, 0.9)", padding: 8,
                   callbacks: {title: items => `${items[0].parsed.x} cm⁻¹`}},
         title: {display: true, align: "start", color: "#141414",
@@ -110,6 +117,8 @@
       },
     },
   });
+  document.getElementById("reset-zoom").onclick = () => chart.resetZoom();
+  chart.canvas.ondblclick = () => chart.resetZoom();
 </script>
 {% else %}
 <p class="muted">No {{ location }} Raman spectra for this run.</p>
