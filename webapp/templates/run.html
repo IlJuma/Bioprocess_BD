@@ -18,9 +18,16 @@
 
 <h2>Instruments</h2>
 <table>
-  <tr><th>Instrument</th><th>Kind</th><th>Note</th></tr>
+  <tr><th>Instrument</th><th>Kind</th><th>Data in this run</th><th>Note</th></tr>
   {% for i in instruments %}
-  <tr><td>{{ i.name }}</td><td>{{ i.kind }}</td><td>{{ i.note or "" }}</td></tr>
+  <tr><td>{{ i.name }}</td><td>{{ i.kind }}</td>
+    <td>
+      {% if i.spectra %}<span class="has-data">✓</span> {{ "{:,}".format(i.spectra) }} spectra
+      {% elif i.online_values %}<span class="has-data">✓</span> {{ "{:,}".format(i.online_values) }} values (hourly means)
+      {% elif i.sample_values %}<span class="has-data">✓</span> {{ "{:,}".format(i.sample_values) }} values on {{ i.samples }} samples
+      {% else %}<span class="no-data">— no data</span>{% endif %}
+    </td>
+    <td>{{ i.note or "" }}</td></tr>
   {% endfor %}
 </table>
 

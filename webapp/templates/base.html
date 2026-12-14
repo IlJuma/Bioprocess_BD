@@ -63,6 +63,10 @@
     .compare .slot3::before { --swatch: #eda100; border: 0; }
     .compare select { padding: 0.3rem; max-width: 16rem; }
     #sg-params input { width: 4.5rem; }
+    /* Data column of the instruments table: green tick + count, or grey dash.
+       Present/absent is also said in words, not by colour alone. */
+    .has-data { color: #008300; font-weight: 700; }
+    .no-data  { color: #595959; font-style: italic; }
     /* Fixed height, one line, digits of equal width: the hover text changes
        on every mouse move and must never push the chart up or down. */
     #readout { height: 1.5em; line-height: 1.5em; text-align: right; white-space: nowrap;

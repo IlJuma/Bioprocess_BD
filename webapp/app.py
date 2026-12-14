@@ -315,6 +315,39 @@ def sample_table(run_id: int) -> list[dict]:
     """, (run_id,))
 
 
+def run_instruments(run_id: int) -> list[dict]:
+    """Instruments listed for a run, each with how much data it produced in that run.
+
+    run_instrument only says an instrument was *used*; the counts say whether
+    its data actually reached the database. One correlated subquery per kind
+    of data: values on samples, online values, Raman spectra. raman_spectrum
+    has no instrument_id (spectra are files, not variables), so it is matched
+    by the instrument name.
+    """
+    return query("""
+        SELECT i.name, i.kind, ri.note,
+               (SELECT COUNT(*)
+                FROM sample_measurement sm
+                JOIN sample s   ON s.id = sm.sample_id
+                JOIN variable v ON v.id = sm.variable_id
+                WHERE s.run_id = ri.run_id AND v.instrument_id = i.id) AS sample_values,
+               (SELECT COUNT(DISTINCT sm.sample_id)
+                FROM sample_measurement sm
+                JOIN sample s   ON s.id = sm.sample_id
+                JOIN variable v ON v.id = sm.variable_id
+                WHERE s.run_id = ri.run_id AND v.instrument_id = i.id) AS samples,
+               (SELECT COUNT(*)
+                FROM online_measurement om
+                JOIN variable v ON v.id = om.variable_id
+                WHERE om.run_id = ri.run_id AND v.instrument_id = i.id) AS online_values,
+               CASE WHEN i.name = 'Raman'
+                    THEN (SELECT COUNT(*) FROM raman_spectrum rs WHERE rs.run_id = ri.run_id)
+                    ELSE 0 END AS spectra
+        FROM run_instrument ri JOIN instrument i ON i.id = ri.instrument_id
+        WHERE ri.run_id = %s ORDER BY i.kind, i.name
+    """, (run_id,))
+
+
 def run_duration_days(run: dict) -> float | None:
     """Run length in days, used as the common x-axis end of the stacked panels."""
     if run["start_time"] and run["end_time"]:
@@ -335,11 +368,7 @@ def run_page(run_id: int):
         abort(404)
     raman_count = query("SELECT COUNT(*) AS n FROM raman_spectrum WHERE run_id = %s",
                         (run_id,))[0]["n"]
-    instruments = query("""
-        SELECT i.name, i.kind, ri.note
-        FROM run_instrument ri JOIN instrument i ON i.id = ri.instrument_id
-        WHERE ri.run_id = %s ORDER BY i.kind, i.name
-    """, (run_id,))
+    instruments = run_instruments(run_id)
 
     variables = run_variables(run_id)
     view_key = request.args.get("view", DEFAULT_VIEW)
