@@ -7,7 +7,7 @@
   <style>
     /* FHNW colours, taken from the fhnw.ch stylesheet: yellow #fde70e with
        black (primary buttons), light grey #edf1f2 for surfaces.
-       Yellow is only ever a BACKGROUND under black text (contrast ~16:1);
+       Yellow is only ever a BACKGROUND under black text (contrast 14.6:1);
        as text or as a line on white it is unreadable (~1.2:1). */
     :root  { --fhnw-yellow: #fde70e; --ink: #141414; --surface: #edf1f2;
              --line: #d4d4d5; --link: #2a78d6; }
@@ -24,6 +24,20 @@
                 border-bottom: 2px solid transparent; }
     .topnav a:hover, .topnav a.active { border-bottom-color: var(--ink); }
     .topnav a.active { font-weight: 600; }
+    /* Animated lab background of the bar (templates/_lab_background.svg).
+       Ink at 12% opacity: visible as texture, while the text above keeps a
+       WCAG contrast of 11.4:1 (14.6:1 on plain yellow; AA needs 4.5:1). */
+    header { position: relative; overflow: hidden; }
+    header .bar { position: relative; z-index: 1; }
+    .lab-bg { position: absolute; inset: 0; width: 100%; height: 100%;
+              pointer-events: none; fill: var(--ink); opacity: 0.12; }
+    .lab-bg .membrane { fill: none; stroke: var(--ink); stroke-width: 1.5; }
+    .lab-bg .bubble { animation: rise linear infinite; }
+    .lab-bg .cell   { animation: drift linear infinite; }
+    @keyframes rise  { from { transform: translateY(0); }
+                       to   { transform: translateY(-85px); } }
+    @keyframes drift { from { transform: translateX(-30px); }
+                       to   { transform: translateX(1230px); } }
     main   { padding-bottom: 3rem; }
     h1     { margin-bottom: 0.2rem; }
     h2     { border-bottom: 3px solid var(--fhnw-yellow); padding-bottom: 0.15rem; margin-top: 2rem; }
@@ -104,13 +118,15 @@
     body.loading .chart-card, body.loading table { opacity: 0.35; }
     body.loading { cursor: progress; }
     @media (prefers-reduced-motion: reduce) {
-      * { transition: none !important; }
+      * { transition: none !important; animation: none !important; }
       .stat:hover, .chart-card:hover, button:active { transform: none; }
     }
   </style>
 </head>
 <body>
-  <header><div class="wrap bar">
+  <header>
+  {% include "_lab_background.svg" %}
+  <div class="wrap bar">
     <div>
       <a href="{{ url_for('home') }}"><strong>Bioprocess DB</strong></a>
       <small>FHNW · Databases</small>
