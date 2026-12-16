@@ -11,3 +11,6 @@ __pycache__/
 
 # Local secrets (DB password for the web app)
 .env
+
+# Source of webapp/static/lab_background.jpg (5 MB TIFF, kept out of git)
+background.tiff
