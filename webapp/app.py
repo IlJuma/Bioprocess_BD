@@ -13,6 +13,8 @@ Pages:
                  (?location=reactor|harvest, ?from=<n>&to=<n> day range,
                  ?prep=raw|sg|snv preprocessing, for sg also
                  ?window=<points>&order=<n>&deriv=0|1|2)
+    /help        how to use the pages above
+    /contact     who maintains the database (CONTACTS in the config)
 
 Reads only; it connects as bpdb_app, a user with the read-only role
 bpdb_reader (see roles.sql). Connection settings come from environment
@@ -146,6 +148,12 @@ SAMPLE_TABLE_COLUMNS = [
 
 # Values of sample.location (ENUM in schema.sql): the sample-table filter tabs.
 SAMPLE_LOCATIONS = ["reactor", "harvest"]
+
+# People shown on the Contact page: (name, role, email). Edit here only.
+# An empty email is shown as "email not set" instead of a broken mailto link.
+CONTACTS = [
+    ("Giovanni Ceresa", "Database and web app", ""),
+]
 
 app = Flask(__name__)
 
@@ -548,6 +556,19 @@ def raman_page(run_id: int):
                            sg_bounds=SG_BOUNDS, y_label=y_axis_label(prep, sg),
                            preprocessing=RAMAN_PREPROCESSING, spectra=spectra,
                            missing=missing)
+
+
+@app.route("/help")
+def help_page():
+    """Static help page: what each page of the app shows and how to use it."""
+    return render_template("help.html", max_compare=MAX_COMPARE,
+                           preprocessing=RAMAN_PREPROCESSING, views=PROCESS_VIEWS)
+
+
+@app.route("/contact")
+def contact_page():
+    """Static contact page: the people listed in CONTACTS."""
+    return render_template("contact.html", contacts=CONTACTS)
 
 
 def main() -> None:

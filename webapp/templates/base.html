@@ -16,6 +16,14 @@
     header { background: var(--fhnw-yellow); padding: 0.9rem 0; margin-bottom: 1.5rem; }
     header a { color: var(--ink); text-decoration: none; font-size: 1.15rem; }
     header small { margin-left: 0.6rem; }
+    /* Top bar: title on the left, page links on the right. Links are ink on
+       yellow (never yellow as text); the current page gets an ink underline. */
+    header .bar { display: flex; justify-content: space-between; align-items: center;
+                  flex-wrap: wrap; gap: 0.5rem; }
+    .topnav a { font-size: 1rem; margin-left: 1.2rem; padding-bottom: 2px;
+                border-bottom: 2px solid transparent; }
+    .topnav a:hover, .topnav a.active { border-bottom-color: var(--ink); }
+    .topnav a.active { font-weight: 600; }
     main   { padding-bottom: 3rem; }
     h1     { margin-bottom: 0.2rem; }
     h2     { border-bottom: 3px solid var(--fhnw-yellow); padding-bottom: 0.15rem; margin-top: 2rem; }
@@ -102,9 +110,17 @@
   </style>
 </head>
 <body>
-  <header><div class="wrap">
-    <a href="{{ url_for('home') }}"><strong>Bioprocess DB</strong></a>
-    <small>FHNW · Databases</small>
+  <header><div class="wrap bar">
+    <div>
+      <a href="{{ url_for('home') }}"><strong>Bioprocess DB</strong></a>
+      <small>FHNW · Databases</small>
+    </div>
+    <nav class="topnav">
+      {% for endpoint, label in [("home", "Runs"), ("help_page", "Help"), ("contact_page", "Contact")] %}
+      <a href="{{ url_for(endpoint) }}"
+         {% if request.endpoint == endpoint %}class="active" aria-current="page"{% endif %}>{{ label }}</a>
+      {% endfor %}
+    </nav>
   </div></header>
   <main class="wrap">{% block content %}{% endblock %}</main>
   <script>

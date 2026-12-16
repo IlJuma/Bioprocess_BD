@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Help · Bioprocess DB{% endblock %}
+{% block content %}
+<h1>Help</h1>
+<p class="muted">How to find a run and read its data.</p>
+
+<h2>Find a run</h2>
+<p>
+  On the <a href="{{ url_for('home') }}">Runs</a> page, type an operator name in the
+  search box, or narrow the list with the filters on the left: cultivation mode
+  (batch, fed-batch, perfusion) and start/end date. Click any row to open the run.
+</p>
+
+<h2>Run page</h2>
+<ul>
+  <li><b>Metadata</b>: cell line (linked to Cellosaurus), mode, operator, start and end.</li>
+  <li><b>Instruments</b>: which devices logged data in this run, and how many values each.</li>
+  <li><b>Process view</b>: related variables as stacked panels sharing the time axis:
+    {% for key, view in views.items() %}{{ view[0] }}{{ ", " if not loop.last else "." }}{% endfor %}</li>
+  <li><b>Compare chart</b>: pick up to {{ max_compare }} variables to overlay.</li>
+  <li><b>Samples</b>: offline values per sample; filter by location (reactor or harvest).</li>
+</ul>
+
+<h2>Raman spectra</h2>
+<p>
+  From a run with Raman data, open the Raman page: one spectrum per day (the one
+  closest to the daily sample), overlaid. Choose the location, the day range and the
+  preprocessing: {% for key, label in preprocessing.items() %}{{ label }}{{ ", " if not loop.last else "." }}{% endfor %}
+  Savitzky-Golay takes a window (points), a polynomial order and a derivative (0, 1, 2).
+  Loading takes a couple of seconds.
+</p>
+
+<h2>Something wrong or missing?</h2>
+<p>See the <a href="{{ url_for('contact_page') }}">Contact</a> page.</p>
+{% endblock %}

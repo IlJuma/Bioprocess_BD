@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Contact · Bioprocess DB{% endblock %}
+{% block content %}
+<h1>Contact</h1>
+<p class="muted">Questions about the data, a missing run or a bug in the app.</p>
+
+<table>
+  <tr><th>Name</th><th>Role</th><th>Email</th></tr>
+  {% for name, role, email in contacts %}
+  <tr>
+    <td>{{ name }}</td>
+    <td>{{ role }}</td>
+    <td>{% if email %}<a href="mailto:{{ email }}">{{ email }}</a>{% else %}<span class="no-data">email not set</span>{% endif %}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% endblock %}
