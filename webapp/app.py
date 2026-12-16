@@ -152,7 +152,7 @@ SAMPLE_LOCATIONS = ["reactor", "harvest"]
 # People shown on the Contact page: (name, role, email). Edit here only.
 # An empty email is shown as "email not set" instead of a broken mailto link.
 CONTACTS = [
-    ("Giovanni Ceresa", "Database and web app", ""),
+    ("Giovanni Ceresa", "Database and web app", "giovanni.ceresa@fhnw.ch"),
 ]
 
 app = Flask(__name__)
