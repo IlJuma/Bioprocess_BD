@@ -13,7 +13,7 @@ flowchart LR
     raw["Raw instrument files<br/>Nova, HPLC, EVE, Levitronix, Raman<br/>(not in this repo)"]
     etl["etl_run1.py"]
     synth["synth_runs.py<br/>kinetic model, seed 42"]
-    dbsql["DB.sql<br/>schema + real run 1"]
+    dbsql["DB.sql<br/>schema + example run"]
     synsql["synthetic_runs.sql<br/>30 synthetic runs"]
     roles["roles.sql<br/>read-only and loader users"]
     mysql[("MySQL 8<br/>bioprocess_db")]
@@ -128,10 +128,10 @@ table, same columns as the schema.
 
 | Part | Content |
 | --- | --- |
-| **Run 1** (`Example_Run`) | The only real run: CHO-K1, perfusion, 20.7 days. 104 samples (79 reactor, 25 harvest); online signals as hourly means (5.5k values). |
-| **30 synthetic runs** (`*_SynNN`) | Simulated with a small kinetic model calibrated on run 1, so the database has enough runs to search, compare and aggregate. Never mistake them for real data. |
-| **Times** | All in UTC. The lab PCs log Swiss local time (CEST = UTC+2 in April); the ETL converts. |
-| **Raman** | Only the index of the 15k spectra is in the database (time, probe, file path). The `.spc` files are not in this repo, so the Raman page works only where the raw data is available (`RAMAN_RAW_DIR`). |
+| **Example run** (run id 1) | An example perfusion process: offline values on samples, online signals as hourly means. |
+| **30 synthetic runs** (`*_SynNN`) | Simulated with a small kinetic model calibrated on the example run, so the database has enough runs to search, compare and aggregate. |
+| **Times** | All in UTC; the ETL converts the local time of the lab PCs. |
+| **Raman** | The database indexes the spectra (time, probe, file path); the `.spc` files are not in this repo. A sample of 22 spectra (one per day, reactor probe) is in `csv/raman_intensity.csv`, and the web app reads it when the `.spc` files are absent. |
 
 ## Web app
 
@@ -150,8 +150,8 @@ Raman page: one spectrum per day, raw or preprocessed (Savitzky-Golay, SNV).
 | File | What it does |
 | --- | --- |
 | [schema.sql](schema.sql), [schema.dbml](schema.dbml) | Table definitions; the `.dbml` renders on [dbdiagram.io](https://dbdiagram.io) |
-| [etl_run1.py](etl_run1.py) | Raw files of run 1 → `DB.sql` (needs the raw data: `--raw-dir`) |
+| [etl_run1.py](etl_run1.py) | Raw files of the example run → `DB.sql` (needs the raw data: `--raw-dir`) |
 | [synth_runs.py](synth_runs.py) | Kinetic model → `synthetic_runs.sql` |
 | [roles.sql](roles.sql) | Roles `bpdb_reader` / `bpdb_loader` and their users (least privilege) |
-| [export_csv.py](export_csv.py) | MySQL → `csv/` |
+| [export_csv.py](export_csv.py) | MySQL → `csv/`, plus the 22 sample Raman spectra |
 | [webapp/](webapp/) | Flask app (`app.py`), templates and chart scripts |

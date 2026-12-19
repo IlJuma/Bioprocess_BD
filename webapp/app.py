@@ -24,13 +24,15 @@ variables so no password ends up in git:
     They can also be written in DB/.env (git-ignored), one KEY=value per line.
     FLASK_PORT (5001)
     RAMAN_RAW_DIR (../app/data_example/Perfusion_run1): folder the
-                 raman_spectrum.file_path values are relative to
+                 raman_spectrum.file_path values are relative to. Without
+                 it the daily reactor spectra come from csv/raman_intensity.csv
 
 Run:  uv run webapp/app.py     then open http://127.0.0.1:5001
 """
 
 import os
 from datetime import date
+from functools import cache
 from pathlib import Path
 
 import numpy as np
@@ -92,6 +94,9 @@ MAX_COMPARE = 4
 RAMAN_RAW_DIR = Path(os.environ.get(
     "RAMAN_RAW_DIR",
     Path(__file__).resolve().parents[2] / "app" / "data_example" / "Perfusion_run1"))
+# Fallback when the .spc files are absent: the daily reactor spectra exported
+# by export_csv.py (spectrum_id, raman_shift, intensity).
+RAMAN_CSV = Path(__file__).resolve().parents[1] / "csv" / "raman_intensity.csv"
 # The daily spectrum shown is the one closest to the daily sample (07:00 UTC,
 # ~09:00 local), so it can be compared with that day's offline values.
 RAMAN_DAILY_HOUR_UTC = 7
@@ -401,15 +406,26 @@ def run_duration_days(run: dict) -> float | None:
 # ----------------------------------------------------------------------------
 # Raman spectra (read the .spc files and preprocess them)
 # ----------------------------------------------------------------------------
-def read_spectrum(file_path: str) -> tuple[np.ndarray, np.ndarray] | None:
-    """Read one .spc file -> (Raman shift [cm-1], intensity [counts]), two arrays of ~3300 points.
+@cache
+def exported_spectra() -> dict[int, tuple[np.ndarray, np.ndarray]]:
+    """Spectra in RAMAN_CSV: spectrum id -> (shift, intensity). Read once, then cached."""
+    if not RAMAN_CSV.is_file():
+        return {}
+    data = np.loadtxt(RAMAN_CSV, delimiter=",", skiprows=1)   # rows: id, shift, intensity
+    ids = data[:, 0].astype(int)
+    return {int(i): (data[ids == i, 1], data[ids == i, 2]) for i in np.unique(ids)}
 
-    Shift goes from 100 to 3425 cm-1, 1 point per cm-1. Returns None if the
-    file is missing (e.g. the raw data is not on this computer).
+
+def read_spectrum(spectrum_id: int, file_path: str) -> tuple[np.ndarray, np.ndarray] | None:
+    """One spectrum -> (Raman shift [cm-1], intensity [counts]), two arrays of ~3300 points.
+
+    Shift goes from 100 to 3425 cm-1, 1 point per cm-1. Read from the .spc
+    file if the raw data is on this computer, else from RAMAN_CSV; None if
+    it is in neither.
     """
     path = RAMAN_RAW_DIR / file_path
     if not path.is_file():
-        return None
+        return exported_spectra().get(spectrum_id)
     with open(path, "rb") as fh:
         spectrum = spc_io.SPC.from_bytes_io(fh)[0]
     return np.asarray(spectrum.xarray, dtype=float), np.asarray(spectrum.yarray, dtype=float)
@@ -552,7 +568,7 @@ def raman_page(run_id: int):
 
     spectra, missing = [], []
     for row in days[first:last + 1]:
-        spectrum = read_spectrum(row["file_path"])
+        spectrum = read_spectrum(row["id"], row["file_path"])
         if spectrum is None:
             missing.append(row["file_path"])
             continue

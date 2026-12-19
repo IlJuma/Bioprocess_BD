@@ -1,0 +1,23 @@
+id,run_id,acquired_at,location,file_path
+1,1,2025-04-02 13:20:48,reactor,Raman/Bioreactor/20250402-152048.spc
+266,1,2025-04-03 07:00:17,reactor,Raman/Bioreactor/20250403-090017.spc
+626,1,2025-04-04 07:00:17,reactor,Raman/Bioreactor/20250404-090017.spc
+986,1,2025-04-05 07:00:17,reactor,Raman/Bioreactor/20250405-090017.spc
+1346,1,2025-04-06 07:00:19,reactor,Raman/Bioreactor/20250406-090019.spc
+1706,1,2025-04-07 07:00:22,reactor,Raman/Bioreactor/20250407-090022.spc
+2063,1,2025-04-08 07:03:26,reactor,Raman/Bioreactor/20250408-090326.spc
+2423,1,2025-04-09 07:06:58,reactor,Raman/Bioreactor/20250409-090658.spc
+2897,1,2025-04-10 06:54:37,reactor,Raman/Bioreactor/20250410-085437.spc
+3377,1,2025-04-11 06:55:39,reactor,Raman/Bioreactor/20250411-085539.spc
+3857,1,2025-04-12 06:55:39,reactor,Raman/Bioreactor/20250412-085539.spc
+4337,1,2025-04-13 06:55:43,reactor,Raman/Bioreactor/20250413-085543.spc
+4817,1,2025-04-14 06:56:06,reactor,Raman/Bioreactor/20250414-085606.spc
+5172,1,2025-04-15 07:01:53,reactor,Raman/Bioreactor/20250415-090153.spc
+5486,1,2025-04-16 06:59:24,reactor,Raman/Bioreactor/20250416-085924.spc
+5763,1,2025-04-17 06:57:57,reactor,Raman/Bioreactor/20250417-085757.spc
+6126,1,2025-04-18 06:59:53,reactor,Raman/Bioreactor/20250418-085953.spc
+6606,1,2025-04-19 06:59:56,reactor,Raman/Bioreactor/20250419-085956.spc
+7086,1,2025-04-20 07:00:00,reactor,Raman/Bioreactor/20250420-090000.spc
+7566,1,2025-04-21 07:00:01,reactor,Raman/Bioreactor/20250421-090001.spc
+8046,1,2025-04-22 06:59:59,reactor,Raman/Bioreactor/20250422-085959.spc
+8487,1,2025-04-23 07:00:23,reactor,Raman/Bioreactor/20250423-090023.spc
