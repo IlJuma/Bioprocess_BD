@@ -407,6 +407,21 @@ def run_duration_days(run: dict) -> float | None:
 # Raman spectra (read the .spc files and preprocess them)
 # ----------------------------------------------------------------------------
 @cache
+def raw_spc_files() -> dict[str, Path]:
+    """file_path as stored in the DB -> the real .spc file under RAMAN_RAW_DIR.
+
+    The raw file names carry people's initials, so etl_run1.py stores only
+    folder + acquisition stamp (Raman/Bioreactor/20250412-160827.spc); the
+    real file is the one whose name ends in that stamp. Scanned once.
+    """
+    files = {}
+    for path in RAMAN_RAW_DIR.glob("Raman/*/*.spc"):
+        stamp = path.stem.rsplit("_", 1)[-1]
+        files[f"Raman/{path.parent.name}/{stamp}.spc"] = path
+    return files
+
+
+@cache
 def exported_spectra() -> dict[int, tuple[np.ndarray, np.ndarray]]:
     """Spectra in RAMAN_CSV: spectrum id -> (shift, intensity). Read once, then cached."""
     if not RAMAN_CSV.is_file():
@@ -423,8 +438,8 @@ def read_spectrum(spectrum_id: int, file_path: str) -> tuple[np.ndarray, np.ndar
     file if the raw data is on this computer, else from RAMAN_CSV; None if
     it is in neither.
     """
-    path = RAMAN_RAW_DIR / file_path
-    if not path.is_file():
+    path = raw_spc_files().get(file_path)
+    if path is None:
         return exported_spectra().get(spectrum_id)
     with open(path, "rb") as fh:
         spectrum = spc_io.SPC.from_bytes_io(fh)[0]

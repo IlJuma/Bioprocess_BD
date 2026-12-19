@@ -44,7 +44,7 @@ OPERATORS = ["Giovanni", "Anna", "Marco", "Lea"]           # fictional (syntheti
 FIRST_DATE, LAST_DATE = "2023-01-09", "2025-11-24"
 
 # New cell lines; accessions checked on the Cellosaurus API on 2026-12-12.
-# Run 1's CHO-K1 (CVCL_0214) is already in DB.sql.
+# The example run's CHO-K1 (CVCL_0214) is already in DB.sql.
 NEW_CELL_LINES = [
     ("CHO-S",    "CVCL_7183", "Cricetulus griseus"),
     ("CHO-DG44", "CVCL_7180", "Cricetulus griseus"),
@@ -54,7 +54,7 @@ NEW_CELL_LINES = [
 # Multipliers on (mu_max, qP) per cell line. ILLUSTRATIVE, not from literature:
 # they only make "titer by cell line" queries show a difference.
 CELL_LINE_FACTORS = {
-    "CHO-K1": (1.00, 1.00),
+    "CHO-K1":     (1.00, 1.00),
     "CHO-S":      (1.05, 0.90),
     "CHO-DG44":   (0.90, 1.10),
     "HEK293":     (1.15, 0.45),
@@ -310,7 +310,7 @@ def online_signals(sim: pd.DataFrame, p: RunParams, rng: np.random.Generator) ->
 def new_cell_lines() -> tuple[list[tuple], dict[str, str]]:
     """Rows for the new cell lines, and cell line name -> its id expression."""
     rows = [(f"@cl0 + {i}", *line) for i, line in enumerate(NEW_CELL_LINES, start=1)]
-    ref = {"CHO-K1": "@cl_run1"}                      # run 1's line, already in DB.sql
+    ref = {"CHO-K1": "@cl_run1"}                          # run 1's line, already in DB.sql
     ref |= {name: row[0] for (name, _, _), row in zip(NEW_CELL_LINES, rows)}
     return rows, ref
 

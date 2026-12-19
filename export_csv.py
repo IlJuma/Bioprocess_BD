@@ -27,6 +27,7 @@ Run:  uv run export_csv.py
 """
 
 import os
+from functools import cache
 from pathlib import Path
 
 import numpy as np
@@ -87,6 +88,21 @@ def export_table(connection: pymysql.connections.Connection, table: str) -> int:
     return len(df)
 
 
+@cache
+def raw_spc_files() -> dict[str, Path]:
+    """file_path as stored in the DB -> the real .spc file under RAMAN_RAW_DIR.
+
+    The raw file names carry people's initials, so etl_run1.py stores only
+    folder + acquisition stamp (Raman/Bioreactor/20250412-160827.spc); the
+    real file is the one whose name ends in that stamp. Scanned once.
+    """
+    files = {}
+    for path in RAMAN_RAW_DIR.glob("Raman/*/*.spc"):
+        stamp = path.stem.rsplit("_", 1)[-1]
+        files[f"Raman/{path.parent.name}/{stamp}.spc"] = path
+    return files
+
+
 def daily_raman_spectra(connection: pymysql.connections.Connection) -> pd.DataFrame:
     """Rows of raman_spectrum for the daily reactor spectra (one per day, closest to 07:00 UTC).
 
@@ -116,7 +132,7 @@ def export_raman(connection: pymysql.connections.Connection) -> int:
     index = daily_raman_spectra(connection)
     frames = []
     for spectrum_id, file_path in zip(index["id"], index["file_path"]):
-        with open(RAMAN_RAW_DIR / file_path, "rb") as fh:
+        with open(raw_spc_files()[file_path], "rb") as fh:
             spectrum = spc_io.SPC.from_bytes_io(fh)[0]
         frames.append(pd.DataFrame({"spectrum_id": spectrum_id,
                                     "raman_shift": np.asarray(spectrum.xarray, dtype=float),

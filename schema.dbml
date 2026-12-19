@@ -42,7 +42,7 @@ Enum enum_mode {
 
 Table run {
   id int [pk, increment]
-  name varchar(100) [unique, not null, note: 'e.g. Example_Run']
+  name varchar(100) [unique, not null, note: 'e.g. 20250325_Run36']
   cell_line_id int [not null, ref: > cell_line.id]
   operator varchar(100) [note: 'who ran the cultivation']
   mode enum_mode [not null]

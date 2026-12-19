@@ -40,9 +40,11 @@ DEFAULT_RAW_DIR = HERE.parent / "app" / "data_example" / "Perfusion_run1"
 SCHEMA_SQL = HERE / "schema.sql"
 OUT_SQL = HERE / "DB.sql"
 
-# CHO-K1 clone is an in-house clone of CHO-K1 (nova.xlsx "Cell_Expansion": CHO-K1).
-# The clone is not in Cellosaurus, so it links to its parent line CHO-K1:
-# https://www.cellosaurus.org/CVCL_0214
+# Published as an anonymous example run: run name, the in-house clone name,
+# sample labels and Raman file names (which carry people's initials) are
+# replaced; dates and measured values are kept.
+# The clone is derived from CHO-K1 and not in Cellosaurus, so it is stored as
+# its parent line: https://www.cellosaurus.org/CVCL_0214
 CELL_LINE = {"id": 1, "name": "CHO-K1", "cellosaurus_id": "CVCL_0214",
              "species": "Cricetulus griseus"}
 
@@ -54,12 +56,12 @@ RUN = {"id": 1, "name": "Example_Run", "cell_line_id": 1, "operator": "Giovanni"
 LOCAL_TO_UTC = pd.Timedelta(hours=2)
 
 # HPLC row <-> Nova sample matching tolerance. Written sampling times and the
-# Nova timestamp differ by up to 6 min in this run (sample 31: 20:05 vs 20:11).
+# Nova timestamp differ by up to 6 min in this run (one sample: 20:05 vs 20:11).
 # The spike test of 22/4 has one sample every 15 min: staying below 15/2 min
 # means an HPLC row can never be within tolerance of two of them.
 MATCH_TOLERANCE_MIN = 7
 
-# Known typos in HPLC_titer.xlsx (local time). Sample sample 13 was taken on 16/4
+# Known typos in HPLC_titer.xlsx (local time). One sample was taken on 16/4
 # 23:45: the Nova instrument clock says so and it sits between the 16/4 14:42
 # and 17/4 09:04 samples. The hand-written sheets say 17/4.
 HPLC_DATE_FIXES = {"2025-04-17 23:45": "2025-04-16 23:45"}
@@ -157,8 +159,6 @@ def load_nova_samples(raw_dir: Path) -> pd.DataFrame:
     """Read the Nova "Samples" sheet: one row per reactor sample, time converted to UTC."""
     df = pd.read_excel(raw_dir / "nova.xlsx", sheet_name="Samples")
     df["taken_at"] = pd.to_datetime(df["Date & Time"]) - LOCAL_TO_UTC
-    df["label"] = df["Sample Label"].str.strip()
-    assert df["label"].is_unique, "duplicate Nova sample labels"
     return df
 
 
@@ -223,10 +223,13 @@ def load_levitronix(raw_dir: Path) -> pd.DataFrame:
 
 
 def load_raman_index(raw_dir: Path) -> pd.DataFrame:
-    """List the Raman .spc files -> acquired_at (UTC), location, file_path (relative to raw_dir).
+    """List the Raman .spc files -> acquired_at (UTC), location, file_path.
 
     The time comes from the file name (..._20250412-160827.spc), not from the
     file header: the header date is the export date, not the acquisition.
+    The rest of the file name carries people's initials, so file_path keeps
+    only folder + stamp (Raman/Bioreactor/20250412-160827.spc); the web app
+    finds the real file by that stamp.
     Assumption (not verified): the Raman PC clock is local time, like the
     other lab PCs.
     """
@@ -235,8 +238,10 @@ def load_raman_index(raw_dir: Path) -> pd.DataFrame:
         for path in sorted((raw_dir / "Raman" / folder).glob("*.spc")):
             stamp = path.stem.rsplit("_", 1)[-1]           # '20250412-160827'
             local = pd.to_datetime(stamp, format="%Y%m%d-%H%M%S")
-            rows.append((local - LOCAL_TO_UTC, location, path.relative_to(raw_dir).as_posix()))
-    return pd.DataFrame(rows, columns=["acquired_at", "location", "file_path"])
+            rows.append((local - LOCAL_TO_UTC, location, f"Raman/{folder}/{stamp}.spc"))
+    df = pd.DataFrame(rows, columns=["acquired_at", "location", "file_path"])
+    assert df["file_path"].is_unique, "two Raman files with the same time stamp"
+    return df
 
 
 # ----------------------------------------------------------------------------
@@ -291,7 +296,8 @@ def build_samples(nova: pd.DataFrame, hplc: pd.DataFrame,
 
     # 1) Every Nova row is a reactor sample, with all its Nova/PCV/osmometer values.
     for sample_id, (_, row) in enumerate(nova.iterrows(), start=1):
-        samples.append((sample_id, RUN["id"], row["label"], row["taken_at"], "reactor"))
+        label = f"{RUN['name']}_S{sample_id:02d}"        # raw labels carry initials
+        samples.append((sample_id, RUN["id"], label, row["taken_at"], "reactor"))
         for name, (_, _, column) in SAMPLE_VARIABLES.items():
             if column is None:                 # titer: comes from HPLC, step 2
                 continue
