@@ -128,6 +128,11 @@ ONLINE_VARIABLES = {
 # ----------------------------------------------------------------------------
 # Lookup tables
 # ----------------------------------------------------------------------------
+def name_to_id(table: pd.DataFrame) -> dict[str, int]:
+    """Map the `name` column of a lookup table to its `id` (e.g. 'glucose' -> 1)."""
+    return dict(zip(table["name"], table["id"]))
+
+
 def build_instruments() -> pd.DataFrame:
     """Return the `instrument` table (id, name, kind)."""
     df = pd.DataFrame(list(INSTRUMENTS.items()), columns=["name", "kind"])
@@ -137,7 +142,7 @@ def build_instruments() -> pd.DataFrame:
 
 def build_variables(instruments: pd.DataFrame) -> pd.DataFrame:
     """Return the `variable` table (id, name, unit, instrument_id)."""
-    instrument_id = dict(zip(instruments["name"], instruments["id"]))
+    instrument_id = name_to_id(instruments)
     rows = [(name, unit, instrument_id[instrument])
             for name, (unit, instrument, _) in {**SAMPLE_VARIABLES, **ONLINE_VARIABLES}.items()]
     df = pd.DataFrame(rows, columns=["name", "unit", "instrument_id"])
@@ -217,9 +222,6 @@ def load_levitronix(raw_dir: Path) -> pd.DataFrame:
     return df[~df.index.duplicated(keep="first")]
 
 
-# ----------------------------------------------------------------------------
-# Transform
-# ----------------------------------------------------------------------------
 def load_raman_index(raw_dir: Path) -> pd.DataFrame:
     """List the Raman .spc files -> acquired_at (UTC), location, file_path (relative to raw_dir).
 
@@ -237,6 +239,9 @@ def load_raman_index(raw_dir: Path) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=["acquired_at", "location", "file_path"])
 
 
+# ----------------------------------------------------------------------------
+# Transform
+# ----------------------------------------------------------------------------
 def run_window(eve: pd.DataFrame) -> tuple[pd.Timestamp, pd.Timestamp]:
     """Run start = inoculation (first non-empty EVE inoculation clock), end = last EVE row."""
     inoculated = eve["since_inoculation_s"].dropna()
@@ -255,9 +260,10 @@ def build_online(eve: pd.DataFrame, levitronix: pd.DataFrame, variables: pd.Data
     wide = wide.loc[start:end].resample(RESAMPLE).mean()
     long = wide.reset_index(names="time").melt(id_vars="time", var_name="name", value_name="value")
     long = long.dropna(subset=["value"])
-    long["variable_id"] = long["name"].map(dict(zip(variables["name"], variables["id"])))
+    long["variable_id"] = long["name"].map(name_to_id(variables))
     long["run_id"] = RUN["id"]
     return long[["run_id", "variable_id", "time", "value"]].reset_index(drop=True)
+
 
 def match_reactor_sample(taken_at: pd.Timestamp, nova: pd.DataFrame) -> int | None:
     """Return the id of the Nova sample closest in time to an HPLC row, or None.
@@ -280,18 +286,20 @@ def build_samples(nova: pd.DataFrame, hplc: pd.DataFrame,
     sample adds its titer to it; any other HPLC row (spike test of 22/4, all
     harvest rows) becomes a new sample.
     """
-    var_id = dict(zip(variables["name"], variables["id"]))
+    var_id = name_to_id(variables)
     samples, values = [], []
 
-    for sample_id, row in enumerate(nova.itertuples(index=False), start=1):
-        samples.append((sample_id, RUN["id"], row.label, row.taken_at, "reactor"))
+    # 1) Every Nova row is a reactor sample, with all its Nova/PCV/osmometer values.
+    for sample_id, (_, row) in enumerate(nova.iterrows(), start=1):
+        samples.append((sample_id, RUN["id"], row["label"], row["taken_at"], "reactor"))
         for name, (_, _, column) in SAMPLE_VARIABLES.items():
-            if column is None:
+            if column is None:                 # titer: comes from HPLC, step 2
                 continue
-            value = pd.to_numeric(nova.loc[sample_id - 1, column], errors="coerce")
+            value = pd.to_numeric(row[column], errors="coerce")
             if pd.notna(value):
                 values.append((sample_id, var_id[name], float(value)))
 
+    # 2) HPLC titers: attached to the matching Nova sample, or a new sample.
     next_id = len(samples) + 1
     for row in hplc.itertuples(index=False):
         if pd.isna(row.titer):
@@ -358,6 +366,7 @@ def main() -> None:
     nova = load_nova_samples(raw_dir)
     hplc = load_hplc(raw_dir)
     samples, sample_values = build_samples(nova, hplc, variables)
+
     eve = load_eve(raw_dir)
     start, end = run_window(eve)
     online = build_online(eve, load_levitronix(raw_dir), variables, start, end)
