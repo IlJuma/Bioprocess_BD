@@ -3,6 +3,8 @@
 *.csv
 *.xlsx
 *.spc
+# ...except the processed tables exported by export_csv.py (no Raman, ~5 MB).
+!csv/*.csv
 
 # Python and macOS clutter
 __pycache__/
