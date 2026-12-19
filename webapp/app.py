@@ -146,8 +146,9 @@ SAMPLE_TABLE_COLUMNS = [
     ("titer",               "Titer [g/L]"),
 ]
 
-# Values of sample.location (ENUM in schema.sql): the sample-table filter tabs.
-SAMPLE_LOCATIONS = ["reactor", "harvest"]
+# Values of sample.location and raman_spectrum.location (ENUM in schema.sql):
+# the sample-table filter tabs and the Raman probe menu.
+LOCATIONS = ["reactor", "harvest"]
 
 # People shown on the Contact page: (name, role, email). Edit here only.
 # An empty email is shown as "email not set" instead of a broken mailto link.
@@ -159,7 +160,7 @@ app = Flask(__name__)
 
 
 # ----------------------------------------------------------------------------
-# Database helpers
+# Database queries (one function per question asked to MySQL)
 # ----------------------------------------------------------------------------
 def query(sql: str, params: tuple = ()) -> list[dict]:
     """Run one SELECT and return the rows as dicts.
@@ -176,7 +177,6 @@ def query(sql: str, params: tuple = ()) -> list[dict]:
     finally:
         connection.close()
 
-
 def database_stats() -> dict:
     """Row counts shown on the home page (one query, several sub-selects)."""
     return query("""
@@ -187,7 +187,6 @@ def database_stats() -> dict:
                (SELECT COUNT(*) FROM online_measurement) AS online_values,
                (SELECT COUNT(*) FROM raman_spectrum)     AS raman_spectra
     """)[0]
-
 
 def search_runs(operator: str, modes: list[str],
                 started_after: str, ended_before: str) -> list[dict]:
@@ -220,32 +219,16 @@ def search_runs(operator: str, modes: list[str],
         ORDER BY r.start_time
     """, tuple(params))
 
-
-def valid_date(text: str) -> str:
-    """Return text if it is an ISO date (yyyy-mm-dd, what <input type=date> sends), else ''."""
-    try:
-        return date.fromisoformat(text).isoformat()
-    except ValueError:
-        return ""
-
-
-# ----------------------------------------------------------------------------
-# Routes
-# ----------------------------------------------------------------------------
-@app.route("/")
-def home():
-    """Home page: about, statistics, run search by operator (?q=) with side
-    filters: mode (?mode= repeated), started on/after (?start=), ended on/before (?end=)."""
-    filters = {
-        "q": request.args.get("q", "").strip(),
-        "modes": [m for m in request.args.getlist("mode") if m in RUN_MODES],
-        "start": valid_date(request.args.get("start", "")),
-        "end": valid_date(request.args.get("end", "")),
-    }
-    runs = search_runs(filters["q"], filters["modes"], filters["start"], filters["end"])
-    return render_template("index.html", stats=database_stats(), runs=runs,
-                           filters=filters, run_modes=RUN_MODES)
-
+def get_run_or_404(run_id: int) -> dict:
+    """One run with its cell line; stops the request with 404 if the id does not exist."""
+    rows = query("""
+        SELECT r.*, c.name AS cell_line, c.cellosaurus_id, c.species
+        FROM run r JOIN cell_line c ON c.id = r.cell_line_id
+        WHERE r.id = %s
+    """, (run_id,))
+    if not rows:
+        abort(404)
+    return rows[0]
 
 def run_variables(run_id: int) -> list[dict]:
     """Variables that have at least one value in this run (offline or online)."""
@@ -258,7 +241,6 @@ def run_variables(run_id: int) -> list[dict]:
            OR v.id IN (SELECT variable_id FROM online_measurement WHERE run_id = %s)
         ORDER BY i.kind DESC, v.name
     """, (run_id, run_id))
-
 
 def variable_series(run_id: int, variable_id: int) -> dict[str, list[dict]]:
     """Time series of one variable, split by where it was measured.
@@ -286,53 +268,11 @@ def variable_series(run_id: int, variable_id: int) -> dict[str, list[dict]]:
             {"x": round(float(row["day"]), 3), "y": row["value"]})
     return series
 
-
-def view_panels(run_id: int, names: list[str], variables: list[dict]) -> list[dict]:
-    """One panel per variable of a process view: {variable, series}.
-
-    Variables this run never measured are skipped (e.g. no biocapacitance probe).
-    """
-    by_name = {v["name"]: v for v in variables}
-    return [{"variable": by_name[name], "series": variable_series(run_id, by_name[name]["id"])}
-            for name in names if name in by_name]
-
-
-def chosen_variables(variables: list[dict], requested: list[str]) -> list[dict]:
-    """The variables to compare: the requested ids this run has, in order,
-    without duplicates, at most MAX_COMPARE. Falls back to DEFAULT_VARIABLE."""
-    by_id = {str(v["id"]): v for v in variables}
-    chosen = []
-    for var_id in requested:
-        if var_id in by_id and by_id[var_id] not in chosen:
-            chosen.append(by_id[var_id])
-    chosen = chosen[:MAX_COMPARE]
-    if not chosen:
-        default = next((v for v in variables if v["name"] == DEFAULT_VARIABLE), None)
-        chosen = [default or variables[0]] if variables else []
-    return chosen
-
-
-def compare_panels(run_id: int, chosen: list[dict]) -> list[dict]:
-    """Group the chosen variables by unit: one panel per unit.
-
-    A chart has one y-axis, so only variables with the same unit share a
-    panel (glucose + lactate in g/L); different units go to stacked panels
-    that share the time axis. `slot` = position in the selection, which
-    fixes the colour of the variable in the chart.
-    """
-    panels: dict[str, dict] = {}
-    for slot, variable in enumerate(chosen):
-        panel = panels.setdefault(variable["unit"], {"unit": variable["unit"], "items": []})
-        panel["items"].append({"variable": variable, "slot": slot,
-                               "series": variable_series(run_id, variable["id"])})
-    return list(panels.values())
-
-
 def sample_table(run_id: int, location: str = "") -> list[dict]:
     """One row per sample, one column per variable in SAMPLE_TABLE_COLUMNS.
 
     location: '' = all samples, else only 'reactor' or 'harvest' samples
-    (checked against SAMPLE_LOCATIONS by the caller; passed as %s anyway).
+    (checked against LOCATIONS by the caller; passed as %s anyway).
 
     The long table (one row per value) is pivoted in SQL with conditional
     aggregation: MAX(CASE WHEN variable = x THEN value END) per column.
@@ -351,7 +291,6 @@ def sample_table(run_id: int, location: str = "") -> list[dict]:
         GROUP BY s.id
         ORDER BY s.taken_at
     """, (run_id, location, location))
-
 
 def run_instruments(run_id: int) -> list[dict]:
     """Instruments listed for a run, each with how much data it produced in that run.
@@ -385,46 +324,9 @@ def run_instruments(run_id: int) -> list[dict]:
         WHERE ri.run_id = %s ORDER BY i.kind, i.name
     """, (run_id,))
 
-
-def run_duration_days(run: dict) -> float | None:
-    """Run length in days, used as the common x-axis end of the stacked panels."""
-    if run["start_time"] and run["end_time"]:
-        return round((run["end_time"] - run["start_time"]).total_seconds() / 86400, 2)
-    return None
-
-
-@app.route("/run/<int:run_id>")
-def run_page(run_id: int):
-    """Result page for one run: metadata + Cellosaurus link, instruments,
-    process view (?view=), compare chart (?var=<id>, up to 4) and the sample
-    table, optionally only reactor or harvest samples (?location=)."""
-    rows = query("""
-        SELECT r.*, c.name AS cell_line, c.cellosaurus_id, c.species
-        FROM run r JOIN cell_line c ON c.id = r.cell_line_id
-        WHERE r.id = %s
-    """, (run_id,))
-    if not rows:
-        abort(404)
-    raman_count = query("SELECT COUNT(*) AS n FROM raman_spectrum WHERE run_id = %s",
-                        (run_id,))[0]["n"]
-    instruments = run_instruments(run_id)
-
-    variables = run_variables(run_id)
-    view_key = request.args.get("view", DEFAULT_VIEW)
-    view_key = view_key if view_key in PROCESS_VIEWS else DEFAULT_VIEW
-    panels = view_panels(run_id, PROCESS_VIEWS[view_key][2], variables)
-    chosen = chosen_variables(variables, request.args.getlist("var"))
-    location = request.args.get("location", "")
-    location = location if location in SAMPLE_LOCATIONS else ""      # "" = all
-
-    return render_template("run.html", run=rows[0], instruments=instruments,
-                           views=PROCESS_VIEWS, view_key=view_key, panels=panels,
-                           duration_d=run_duration_days(rows[0]), raman_count=raman_count,
-                           variables=variables, chosen=chosen, max_compare=MAX_COMPARE,
-                           compare=compare_panels(run_id, chosen),
-                           samples=sample_table(run_id, location), columns=SAMPLE_TABLE_COLUMNS,
-                           location=location, locations=SAMPLE_LOCATIONS)
-
+def raman_count(run_id: int) -> int:
+    """Number of Raman spectra indexed for a run (0 = no link to the Raman page)."""
+    return query("SELECT COUNT(*) AS n FROM raman_spectrum WHERE run_id = %s", (run_id,))[0]["n"]
 
 def raman_daily_spectra(run_id: int, location: str) -> list[dict]:
     """One spectrum per day for a run and location: the one closest to RAMAN_DAILY_HOUR_UTC.
@@ -448,6 +350,57 @@ def raman_daily_spectra(run_id: int, location: str) -> list[dict]:
     """, (RAMAN_DAILY_HOUR_UTC, run_id, location))
 
 
+# ----------------------------------------------------------------------------
+# Chart data (shaped for static/charts.js)
+# ----------------------------------------------------------------------------
+def view_panels(run_id: int, names: list[str], variables: list[dict]) -> list[dict]:
+    """One panel per variable of a process view: {variable, series}.
+
+    Variables this run never measured are skipped (e.g. no biocapacitance probe).
+    """
+    by_name = {v["name"]: v for v in variables}
+    return [{"variable": by_name[name], "series": variable_series(run_id, by_name[name]["id"])}
+            for name in names if name in by_name]
+
+def chosen_variables(variables: list[dict], requested: list[str]) -> list[dict]:
+    """The variables to compare: the requested ids this run has, in order,
+    without duplicates, at most MAX_COMPARE. Falls back to DEFAULT_VARIABLE."""
+    by_id = {str(v["id"]): v for v in variables}
+    chosen = []
+    for var_id in requested:
+        if var_id in by_id and by_id[var_id] not in chosen:
+            chosen.append(by_id[var_id])
+    chosen = chosen[:MAX_COMPARE]
+    if not chosen:
+        default = next((v for v in variables if v["name"] == DEFAULT_VARIABLE), None)
+        chosen = [default or variables[0]] if variables else []
+    return chosen
+
+def compare_panels(run_id: int, chosen: list[dict]) -> list[dict]:
+    """Group the chosen variables by unit: one panel per unit.
+
+    A chart has one y-axis, so only variables with the same unit share a
+    panel (glucose + lactate in g/L); different units go to stacked panels
+    that share the time axis. `slot` = position in the selection, which
+    fixes the colour of the variable in the chart.
+    """
+    panels: dict[str, dict] = {}
+    for slot, variable in enumerate(chosen):
+        panel = panels.setdefault(variable["unit"], {"unit": variable["unit"], "items": []})
+        panel["items"].append({"variable": variable, "slot": slot,
+                               "series": variable_series(run_id, variable["id"])})
+    return list(panels.values())
+
+def run_duration_days(run: dict) -> float | None:
+    """Run length in days, used as the common x-axis end of the stacked panels."""
+    if run["start_time"] and run["end_time"]:
+        return round((run["end_time"] - run["start_time"]).total_seconds() / 86400, 2)
+    return None
+
+
+# ----------------------------------------------------------------------------
+# Raman spectra (read the .spc files and preprocess them)
+# ----------------------------------------------------------------------------
 def read_spectrum(file_path: str) -> tuple[np.ndarray, np.ndarray] | None:
     """Read one .spc file -> (Raman shift [cm-1], intensity [counts]), two arrays of ~3300 points.
 
@@ -460,7 +413,6 @@ def read_spectrum(file_path: str) -> tuple[np.ndarray, np.ndarray] | None:
     with open(path, "rb") as fh:
         spectrum = spc_io.SPC.from_bytes_io(fh)[0]
     return np.asarray(spectrum.xarray, dtype=float), np.asarray(spectrum.yarray, dtype=float)
-
 
 def sg_params(args) -> dict[str, int]:
     """Read window, order and deriv from the query string and make them valid.
@@ -483,7 +435,6 @@ def sg_params(args) -> dict[str, int]:
     params["deriv"] = min(params["deriv"], params["order"])
     return params
 
-
 def preprocess(y: np.ndarray, method: str, sg: dict[str, int]) -> np.ndarray:
     """Apply one RAMAN_PREPROCESSING method to an intensity array (same length out).
 
@@ -502,7 +453,6 @@ def preprocess(y: np.ndarray, method: str, sg: dict[str, int]) -> np.ndarray:
         return (y - y.mean()) / y.std()
     return y
 
-
 def y_axis_label(method: str, sg: dict[str, int]) -> str:
     """Y-axis title with units for the chosen preprocessing."""
     if method == "snv":
@@ -513,6 +463,32 @@ def y_axis_label(method: str, sg: dict[str, int]) -> str:
         return "d²I/d(shift)² [counts/cm⁻²]"
     return "Intensity [counts]"
 
+def raman_chart_title(run: dict, location: str, prep: str, sg: dict[str, int]) -> str:
+    """Chart title: probe, run and preprocessing (with the SG settings when used)."""
+    method = RAMAN_PREPROCESSING[prep]
+    if prep == "sg":
+        method += f", window {sg['window']}, order {sg['order']}, derivative {sg['deriv']}"
+    return f"Raman spectra, {location} probe, {run['name']} ({method})"
+
+
+# ----------------------------------------------------------------------------
+# Query-string parameters (validate whatever the URL contains)
+# ----------------------------------------------------------------------------
+def arg_choice(name: str, allowed, default: str) -> str:
+    """Query-string value `name` if it is one of `allowed`, else `default`.
+
+    Every value that selects something (view, location, preprocessing) goes
+    through here, so an unknown or hand-edited URL never breaks a page.
+    """
+    value = request.args.get(name, default)
+    return value if value in allowed else default
+
+def valid_date(text: str) -> str:
+    """Return text if it is an ISO date (yyyy-mm-dd, what <input type=date> sends), else ''."""
+    try:
+        return date.fromisoformat(text).isoformat()
+    except ValueError:
+        return ""
 
 def day_index(text: str | None, n_days: int, default: int) -> int:
     """Parse a day index from the query string, clamped to 0..n_days-1."""
@@ -521,19 +497,54 @@ def day_index(text: str | None, n_days: int, default: int) -> int:
     return min(int(text), n_days - 1)
 
 
+# ----------------------------------------------------------------------------
+# Routes (one per page)
+# ----------------------------------------------------------------------------
+@app.route("/")
+def home():
+    """Home page: about, statistics, run search by operator (?q=) with side
+    filters: mode (?mode= repeated), started on/after (?start=), ended on/before (?end=)."""
+    filters = {
+        "q": request.args.get("q", "").strip(),
+        "modes": [m for m in request.args.getlist("mode") if m in RUN_MODES],
+        "start": valid_date(request.args.get("start", "")),
+        "end": valid_date(request.args.get("end", "")),
+    }
+    runs = search_runs(filters["q"], filters["modes"], filters["start"], filters["end"])
+    return render_template("index.html", stats=database_stats(), runs=runs,
+                           filters=filters, run_modes=RUN_MODES)
+
+
+@app.route("/run/<int:run_id>")
+def run_page(run_id: int):
+    """Result page for one run: metadata + Cellosaurus link, instruments,
+    process view (?view=), compare chart (?var=<id>, up to 4) and the sample
+    table, optionally only reactor or harvest samples (?location=)."""
+    run = get_run_or_404(run_id)
+    variables = run_variables(run_id)
+    view_key = arg_choice("view", PROCESS_VIEWS, DEFAULT_VIEW)
+    chosen = chosen_variables(variables, request.args.getlist("var"))
+    location = arg_choice("location", LOCATIONS, "")                 # "" = all
+
+    return render_template("run.html", run=run, instruments=run_instruments(run_id),
+                           views=PROCESS_VIEWS, view_key=view_key,
+                           panels=view_panels(run_id, PROCESS_VIEWS[view_key][2], variables),
+                           duration_d=run_duration_days(run), raman_count=raman_count(run_id),
+                           variables=variables, chosen=chosen, max_compare=MAX_COMPARE,
+                           compare=compare_panels(run_id, chosen),
+                           samples=sample_table(run_id, location), columns=SAMPLE_TABLE_COLUMNS,
+                           location=location, locations=LOCATIONS)
+
+
 @app.route("/run/<int:run_id>/raman")
 def raman_page(run_id: int):
     """Raman spectra of one run: one per day in the chosen day range, overlaid,
     raw or preprocessed."""
-    rows = query("SELECT id, name FROM run WHERE id = %s", (run_id,))
-    if not rows:
-        abort(404)
-    location = request.args.get("location", "reactor")
-    location = location if location in ("reactor", "harvest") else "reactor"
+    run = get_run_or_404(run_id)
+    location = arg_choice("location", LOCATIONS, "reactor")
     days = raman_daily_spectra(run_id, location)
 
-    prep = request.args.get("prep", "raw")
-    prep = prep if prep in RAMAN_PREPROCESSING else "raw"
+    prep = arg_choice("prep", RAMAN_PREPROCESSING, "raw")
     sg = sg_params(request.args)
     first = day_index(request.args.get("from"), len(days), 0)
     last = day_index(request.args.get("to"), len(days), len(days) - 1)
@@ -551,9 +562,10 @@ def raman_page(run_id: int):
                         "points": [{"x": round(float(x), 1), "y": round(float(y), 4)}
                                    for x, y in zip(shift, intensity)]})
 
-    return render_template("raman.html", run=rows[0], location=location, days=days,
-                           first=first, last=last, prep=prep, sg=sg,
+    return render_template("raman.html", run=run, location=location, locations=LOCATIONS,
+                           days=days, first=first, last=last, prep=prep, sg=sg,
                            sg_bounds=SG_BOUNDS, y_label=y_axis_label(prep, sg),
+                           chart_title=raman_chart_title(run, location, prep, sg),
                            preprocessing=RAMAN_PREPROCESSING, spectra=spectra,
                            missing=missing)
 

@@ -15,7 +15,7 @@
 <form method="get">
   <label>Probe
     <select name="location" onchange="this.form.requestSubmit()">
-      {% for loc in ["reactor", "harvest"] %}
+      {% for loc in locations %}
       <option value="{{ loc }}" {% if loc == location %}selected{% endif %}>{{ loc }}</option>
       {% endfor %}
     </select>
@@ -111,7 +111,7 @@
         tooltip: {enabled: false},
         title: {display: true, align: "start", color: "#141414",
                 font: {size: 13, weight: "600"},
-                text: {{ ("Raman spectra, " ~ location ~ " probe, " ~ run.name ~ " (" ~ (preprocessing[prep] ~ (", window " ~ sg.window ~ ", order " ~ sg.order ~ ", derivative " ~ sg.deriv if prep == "sg" else "")) ~ ")") | tojson }}},
+                text: {{ chart_title | tojson }}},
         // Past ~8 lines the legend takes more room than the chart: the colour
         // scale (dark = early, light = late) and the readout above the chart identify the day.
         legend: {display: spectra.length > 1 && spectra.length <= 8, align: "end",
