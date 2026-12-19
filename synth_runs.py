@@ -19,8 +19,8 @@ Each run is simulated with a small kinetic model (mass balances, Euler step of
 Output: synthetic_runs.sql, loaded AFTER DB.sql. It looks up variable and
 instrument ids by name and offsets every new id by MAX(id), so it does not
 depend on how many real rows exist. Expected size for 30 runs:
-    cell_line +4, run +30, run_instrument ~160, sample ~800,
-    sample_measurement ~9k, online_measurement ~110k rows.
+    cell_line +4, run +30, run_instrument ~160, sample ~970,
+    sample_measurement ~7.8k, online_measurement ~120k rows.
 
 Run:  uv run synth_runs.py
 """
@@ -93,6 +93,17 @@ SAMPLE_VARIABLES = ["glucose", "lactate", "glutamine", "glutamate", "ammonium",
                     "viable_cell_density", "total_cell_density", "viability",
                     "cell_diameter", "pcv", "osmolality", "titer"]
 BASE_INSTRUMENTS = ["EVE", "Nova", "HPLC", "Osmometer", "PCV"]   # + Levitronix in perfusion
+
+# Tables written, in foreign-key order (parents first), with their columns.
+TABLE_COLUMNS = {
+    "cell_line": ["id", "name", "cellosaurus_id", "species"],
+    "run": ["id", "name", "cell_line_id", "operator", "mode", "start_time", "end_time"],
+    "run_instrument": ["run_id", "instrument_id", "note"],
+    "sample": ["id", "run_id", "label", "taken_at", "location"],
+    "sample_measurement": ["sample_id", "variable_id", "value"],
+    "online_measurement": ["run_id", "variable_id", "time", "value"],
+}
+Tables = dict[str, list[tuple]]   # table name -> rows
 
 
 @dataclass
@@ -226,12 +237,12 @@ def sample_times(start: pd.Timestamp, p: RunParams, rng: np.random.Generator) ->
     return [t for t in times if t < end]
 
 
-def cell_diameter(t, p: RunParams):
+def cell_diameter(t: float | pd.Series, p: RunParams) -> float | pd.Series:
     """Mean live-cell diameter [um] at time t [d]: cells grow ~2 um over a run (run 1: 18.3 -> 22.5)."""
     return p.diameter0 + 2.0 * t / p.duration_d
 
 
-def biovolume(x, diameter):
+def biovolume(x: float | pd.Series, diameter: float | pd.Series) -> float | pd.Series:
     """Viable biovolume [% v/v] = cell number x volume of a sphere (diameter in cm -> mL).
 
     Check against run 1: 35e6 cells/mL at 21 um -> 17 %, measured PCV 16.4 %.
@@ -290,9 +301,94 @@ def online_signals(sim: pd.DataFrame, p: RunParams, rng: np.random.Generator) ->
 
 
 # ----------------------------------------------------------------------------
+# Building the tables
+# ----------------------------------------------------------------------------
+# Ids are SQL expressions such as "@r0 + 3": the offset @r0 is read from the
+# database when the file is loaded (see id_lookups), so the synthetic ids
+# never collide with the real ones.
+
+def new_cell_lines() -> tuple[list[tuple], dict[str, str]]:
+    """Rows for the new cell lines, and cell line name -> its id expression."""
+    rows = [(f"@cl0 + {i}", *line) for i, line in enumerate(NEW_CELL_LINES, start=1)]
+    ref = {"CHO-K1": "@cl_run1"}                      # run 1's line, already in DB.sql
+    ref |= {name: row[0] for (name, _, _), row in zip(NEW_CELL_LINES, rows)}
+    return rows, ref
+
+
+def run_schedule(rng: np.random.Generator) -> list[tuple[str, pd.Timestamp]]:
+    """Mode and start time (on the hour) of every run, in chronological order."""
+    modes = [mode for mode, n in MODES.items() for _ in range(n)]
+    rng.shuffle(modes)
+    starts = pd.to_datetime(np.sort(rng.uniform(pd.Timestamp(FIRST_DATE).value,
+                                                pd.Timestamp(LAST_DATE).value, len(modes))))
+    return [(mode, start.floor("h")) for mode, start in zip(modes, starts)]
+
+
+def add_run(tables: Tables, k: int, mode: str, start: pd.Timestamp,
+            cell_line_ref: dict[str, str], rng: np.random.Generator) -> None:
+    """Simulate run number k and append its rows to every table."""
+    cell_line = str(rng.choice(list(CELL_LINE_FACTORS)))
+    p = draw_params(mode, cell_line, rng)
+    run_ref = f"@r0 + {k}"
+    name = f"{start:%Y%m%d}_Syn{k:02d}"
+    end = start + pd.Timedelta(hours=int(p.duration_d * 24))
+    tables["run"].append((run_ref, name, cell_line_ref[cell_line],
+                          str(rng.choice(OPERATORS)), mode, start, end))
+
+    instruments = BASE_INSTRUMENTS + (["Levitronix"] if mode == "perfusion" else [])
+    tables["run_instrument"] += [(run_ref, f"@i_{i}", None) for i in instruments]
+
+    sim = simulate(p)
+    add_samples(tables, run_ref, name, start, sim, p, rng)
+    add_online(tables, run_ref, start, sim, p, rng)
+
+
+def add_samples(tables: Tables, run_ref: str, name: str, start: pd.Timestamp,
+                sim: pd.DataFrame, p: RunParams, rng: np.random.Generator) -> None:
+    """Append the run's reactor samples and their values.
+
+    In perfusion every reactor sample has a harvest twin, with only a titer
+    (harvest titer = sieving x reactor titer).
+    """
+    for i, t in enumerate(sample_times(start, p, rng), start=1):
+        hour = min(int((t - start) / pd.Timedelta(hours=1)), len(sim) - 1)
+        state = sim.iloc[hour]
+
+        sample_ref = f"@s0 + {len(tables['sample']) + 1}"
+        tables["sample"].append((sample_ref, run_ref, f"{name}_S{i:02d}", t, "reactor"))
+        for var, value in measure_sample(state, p, rng).items():
+            tables["sample_measurement"].append((sample_ref, f"@v_{var}", value))
+
+        if p.mode == "perfusion" and state.d > 0:
+            harvest_ref = f"@s0 + {len(tables['sample']) + 1}"
+            tables["sample"].append((harvest_ref, run_ref, f"{name}_H{i:02d}", t, "harvest"))
+            titer = noisy(p.sieving * state["prod"], NOISE_CV["hplc"], rng)
+            tables["sample_measurement"].append((harvest_ref, "@v_titer", round(titer, 4)))
+
+
+def add_online(tables: Tables, run_ref: str, start: pd.Timestamp,
+               sim: pd.DataFrame, p: RunParams, rng: np.random.Generator) -> None:
+    """Append the run's hourly online values (long layout: run, variable, time, value)."""
+    online = online_signals(sim, p, rng)
+    times = [start + pd.Timedelta(hours=h) for h in range(len(sim))]
+    for var in online.columns:
+        tables["online_measurement"] += [(run_ref, f"@v_{var}", t, v)
+                                         for t, v in zip(times, online[var])]
+
+
+def build_runs(rng: np.random.Generator) -> Tables:
+    """Simulate every run and collect the rows of each table."""
+    tables: Tables = {table: [] for table in TABLE_COLUMNS}
+    tables["cell_line"], cell_line_ref = new_cell_lines()
+    for k, (mode, start) in enumerate(run_schedule(rng), start=1):
+        add_run(tables, k, mode, start, cell_line_ref, rng)
+    return tables
+
+
+# ----------------------------------------------------------------------------
 # SQL writing
 # ----------------------------------------------------------------------------
-def sql_value(value) -> str:
+def sql_literal(value) -> str:
     """Format a Python value as a MySQL literal; '@...' strings pass through as SQL expressions."""
     if value is None:
         return "NULL"
@@ -305,14 +401,14 @@ def sql_value(value) -> str:
     return repr(round(float(value), 4))
 
 
-def insert(table: str, columns: list[str], rows: list[tuple], batch: int = 1000) -> list[str]:
-    """Batched multi-row INSERT statements."""
-    head = f"INSERT INTO {table} ({', '.join(columns)}) VALUES\n  "
-    lines = ["(" + ", ".join(sql_value(v) for v in row) + ")" for row in rows]
+def insert_statements(table: str, rows: list[tuple], batch: int = 1000) -> list[str]:
+    """Batched multi-row INSERT statements (columns from TABLE_COLUMNS)."""
+    head = f"INSERT INTO {table} ({', '.join(TABLE_COLUMNS[table])}) VALUES\n  "
+    lines = ["(" + ", ".join(sql_literal(v) for v in row) + ")" for row in rows]
     return [head + ",\n  ".join(lines[i:i + batch]) + ";" for i in range(0, len(lines), batch)]
 
 
-def lookup_variables() -> list[str]:
+def id_lookups() -> list[str]:
     """SET statements: id offsets (MAX(id)) and one @v_<name> / @i_<name> per variable and instrument."""
     lines = [
         "SET @cl0 = (SELECT COALESCE(MAX(id), 0) FROM cell_line);",
@@ -327,77 +423,25 @@ def lookup_variables() -> list[str]:
     return lines
 
 
+def write_sql(tables: Tables) -> None:
+    """Write the header, the id lookups and all INSERTs into OUT_SQL."""
+    parts = ["-- SYNTHETIC RUNS generated by synth_runs.py (seed "
+             f"{SEED}). Load after DB.sql. Do not edit by hand.",
+             "USE bioprocess_db;", *id_lookups()]
+    for table, rows in tables.items():
+        parts.append(f"\n-- {table}: {len(rows)} rows")
+        parts += insert_statements(table, rows)
+    OUT_SQL.write_text("\n".join(parts) + "\n")
+
+
 # ----------------------------------------------------------------------------
 # Main
 # ----------------------------------------------------------------------------
-def build_runs(rng: np.random.Generator) -> dict[str, list[tuple]]:
-    """Simulate every run and collect the rows of each table (ids as @offset+n expressions)."""
-    cell_line_ref = {"CHO-K1": "@cl_run1"}
-    cell_line_ref |= {name: f"@cl0 + {i}" for i, (name, _, _) in enumerate(NEW_CELL_LINES, start=1)}
-    tables = {"cell_line": [(f"@cl0 + {i}", *line) for i, line in enumerate(NEW_CELL_LINES, start=1)],
-              "run": [], "run_instrument": [], "sample": [], "sample_measurement": [],
-              "online_measurement": []}
-
-    modes = [m for m, n in MODES.items() for _ in range(n)]
-    rng.shuffle(modes)
-    starts = pd.to_datetime(np.sort(rng.uniform(pd.Timestamp(FIRST_DATE).value,
-                                                pd.Timestamp(LAST_DATE).value, len(modes))))
-    sample_no = 0
-    for k, (mode, start) in enumerate(zip(modes, starts), start=1):
-        cell_line = str(rng.choice(list(CELL_LINE_FACTORS)))
-        p = draw_params(mode, cell_line, rng)
-        start = start.floor("h")
-        run_ref = f"@r0 + {k}"
-        name = f"{start:%Y%m%d}_Syn{k:02d}"
-        end = start + pd.Timedelta(hours=int(p.duration_d * 24))
-        tables["run"].append((run_ref, name, cell_line_ref[cell_line],
-                              str(rng.choice(OPERATORS)), mode, start, end))
-
-        instruments = BASE_INSTRUMENTS + (["Levitronix"] if mode == "perfusion" else [])
-        tables["run_instrument"] += [(run_ref, f"@i_{i}", None) for i in instruments]
-
-        sim = simulate(p)
-        for i, t in enumerate(sample_times(start, p, rng), start=1):
-            hour = min(int((t - start) / pd.Timedelta(hours=1)), len(sim) - 1)
-            state = sim.iloc[hour]
-            sample_no += 1
-            tables["sample"].append((f"@s0 + {sample_no}", run_ref, f"{name}_S{i:02d}", t, "reactor"))
-            for var, value in measure_sample(state, p, rng).items():
-                tables["sample_measurement"].append((f"@s0 + {sample_no}", f"@v_{var}", value))
-            if mode == "perfusion" and state.d > 0:      # harvest titer = sieving x reactor titer
-                sample_no += 1
-                tables["sample"].append((f"@s0 + {sample_no}", run_ref, f"{name}_H{i:02d}", t, "harvest"))
-                tables["sample_measurement"].append(
-                    (f"@s0 + {sample_no}", "@v_titer",
-                     round(noisy(p.sieving * state["prod"], NOISE_CV["hplc"], rng), 4)))
-
-        online = online_signals(sim, p, rng)
-        times = [start + pd.Timedelta(hours=h) for h in range(len(sim))]
-        for var in online.columns:
-            tables["online_measurement"] += [(run_ref, f"@v_{var}", t, v)
-                                             for t, v in zip(times, online[var])]
-    return tables
-
-
 def main() -> None:
     """draw parameters -> simulate -> sample -> write synthetic_runs.sql."""
     rng = np.random.default_rng(SEED)
     tables = build_runs(rng)
-    columns = {
-        "cell_line": ["id", "name", "cellosaurus_id", "species"],
-        "run": ["id", "name", "cell_line_id", "operator", "mode", "start_time", "end_time"],
-        "run_instrument": ["run_id", "instrument_id", "note"],
-        "sample": ["id", "run_id", "label", "taken_at", "location"],
-        "sample_measurement": ["sample_id", "variable_id", "value"],
-        "online_measurement": ["run_id", "variable_id", "time", "value"],
-    }
-    parts = ["-- SYNTHETIC RUNS generated by synth_runs.py (seed "
-             f"{SEED}). Load after DB.sql. Do not edit by hand.",
-             "USE bioprocess_db;", *lookup_variables()]
-    for table, rows in tables.items():
-        parts.append(f"\n-- {table}: {len(rows)} rows")
-        parts += insert(table, columns[table], rows)
-    OUT_SQL.write_text("\n".join(parts) + "\n")
+    write_sql(tables)
     for table, rows in tables.items():
         print(f"{table:20s} {len(rows):7d} rows")
     print(f"written {OUT_SQL}")
